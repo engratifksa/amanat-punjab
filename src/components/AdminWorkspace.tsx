@@ -237,7 +237,7 @@ export function AdminWorkspace({
   const [tab, setTab] = useState<'crowdfunding' | 'audit' | 'officers' | 'settings'>(
     isMasterAdmin ? 'crowdfunding' : 'audit'
   );
-  const [donationFilter, setDonationFilter] = useState<'all' | DonationStatus>('all');
+  const [donationFilter, setDonationFilter] = useState<'all' | 'quarantined' | DonationStatus>('all');
   const [notice, setNotice] = useState<string | null>(null);
   const [videoEditorTarget, setVideoEditorTarget] = useState<{
     type: 'campaign' | 'case';
@@ -1027,6 +1027,10 @@ export function AdminWorkspace({
                       id: 'paid_to_vendor',
                       label: `Paid (${scopedDonations.filter((d) => d.status === 'paid_to_vendor').length})`,
                     },
+                    {
+                      id: 'quarantined',
+                      label: `Quarantined (${scopedDonations.filter((d) => d.receipt_ai_verdict === 'quarantined').length})`,
+                    },
                   ] as const
                 ).map((f) => (
                   <button
@@ -1036,7 +1040,11 @@ export function AdminWorkspace({
                     className={cn(
                       'rounded-full px-3 py-1 text-[11px] font-bold border transition-all',
                       donationFilter === f.id
-                        ? 'bg-emerald-900 text-white border-emerald-900'
+                        ? f.id === 'quarantined'
+                          ? 'bg-rose-800 text-white border-rose-800'
+                          : 'bg-emerald-900 text-white border-emerald-900'
+                        : f.id === 'quarantined'
+                        ? 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-emerald-50'
                     )}
                   >
@@ -1046,15 +1054,26 @@ export function AdminWorkspace({
               </div>
             </div>
 
-            {scopedDonations.filter((d) => donationFilter === 'all' || d.status === donationFilter)
-              .length === 0 ? (
+            {scopedDonations.filter((d) =>
+              donationFilter === 'all'
+                ? true
+                : donationFilter === 'quarantined'
+                ? d.receipt_ai_verdict === 'quarantined'
+                : d.status === donationFilter
+            ).length === 0 ? (
               <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-600">
                 No donor contributions match this status filter.
               </p>
             ) : (
               <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                 {scopedDonations
-                  .filter((d) => donationFilter === 'all' || d.status === donationFilter)
+                  .filter((d) =>
+                    donationFilter === 'all'
+                      ? true
+                      : donationFilter === 'quarantined'
+                      ? d.receipt_ai_verdict === 'quarantined'
+                      : d.status === donationFilter
+                  )
                   .map((d) => {
                     const overCap = exceedsOfficerCap(d.amount_pkr);
                     return (
@@ -1088,7 +1107,32 @@ export function AdminWorkspace({
                           <span className="font-mono font-bold text-slate-700">
                             {d.payment_channel.toUpperCase()} · {d.transaction_ref}
                           </span>
+                          {typeof d.receipt_trust_score === 'number' && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold border',
+                                d.receipt_ai_verdict === 'high_trust'
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : d.receipt_ai_verdict === 'quarantined'
+                                  ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                  : 'bg-amber-100 text-amber-900 border-amber-300'
+                              )}
+                              title={d.receipt_ai_summary || 'Amanat Shield Receipt Trust Score'}
+                            >
+                              {d.receipt_ai_verdict === 'high_trust'
+                                ? '🟢 High Trust'
+                                : d.receipt_ai_verdict === 'quarantined'
+                                ? '🔴 Quarantined'
+                                : '🟡 Review'}{' '}
+                              {d.receipt_trust_score}%
+                            </span>
+                          )}
                         </div>
+                        {d.receipt_ai_summary && (
+                          <p className="text-[10px] font-semibold text-slate-500">
+                            Shield: {d.receipt_ai_summary}
+                          </p>
+                        )}
                         {d.status === 'partial_approved' && d.partial_approved_by && (
                           <p className="text-[11px] font-extrabold text-amber-900">
                             Partial Approved by {d.partial_approved_by} — Awaiting Master Admin Final Sign-Off

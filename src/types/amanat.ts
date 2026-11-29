@@ -103,6 +103,8 @@ export interface Profile {
   photo_url?: string | null;
   cnic_number?: string | null;
   telegram_chat_id?: string | null;
+  is_frozen?: boolean;
+  frozen_reason?: string | null;
   is_demo?: boolean;
 }
 
@@ -207,6 +209,10 @@ export interface Donation {
   rejection_reason?: string | null;
   payment_proof_hash?: string | null;
   normalized_tx_ref?: string | null;
+  receipt_dhash?: string | null;
+  receipt_trust_score?: number | null;
+  receipt_ai_verdict?: 'high_trust' | 'needs_review' | 'quarantined' | 'blocked' | null;
+  receipt_ai_summary?: string | null;
   partial_approved_by?: string | null;
   video_enabled?: boolean;
   video_url?: string | null;

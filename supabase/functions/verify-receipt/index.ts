@@ -1,0 +1,228 @@
+// Supabase Edge Function (Deno) — Amanat Shield Smart Receipt Intelligence Engine
+// Inspects uploaded donor payment screenshots using Gemini 2.5 Flash Free Vision API
+// (when GEMINI_API_KEY secret is configured) to detect:
+//   - Genuine Pakistani bank/Raast/IBFT/JazzCash/EasyPaisa receipt vs random photo/selfie/meme
+//   - Transaction status (Successful/Completed vs Pending/Failed/Cancelled)
+//   - Cross-check of printed PKR amount, Transaction Ref, Receiver IBAN/Title, and Date
+//   - Obvious tampering signals
+// Gracefully returns `{ ok: true, mode: 'heuristic_fallback' }` when GEMINI_API_KEY is unset
+// so the client's local forensic engine still protects the form at $0 cost.
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface VerifyReceiptRequest {
+  imageDataUrl: string;
+  declaredAmountPkr: number;
+  declaredTxRef: string;
+  expectedIban?: string;
+  expectedAccountTitle?: string;
+  expectedChannel?: string;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  try {
+    const body = (await req.json()) as VerifyReceiptRequest;
+    const geminiKey = (Deno.env.get('GEMINI_API_KEY') ?? '').trim();
+
+    if (!body.imageDataUrl || !body.imageDataUrl.startsWith('data:image/')) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: false,
+          transaction_status: 'unknown',
+          trust_score: 0,
+          verdict: 'blocked',
+          reason_en: 'Attachment must be a valid image of your payment receipt.',
+          reason_ur: 'ادائیگی کی رسید کی درست تصویر اپ لوڈ کرنا لازمی ہے۔',
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!geminiKey) {
+      return new Response(
+        JSON.stringify({ ok: true, mode: 'heuristic_fallback' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const match = body.imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) {
+      return new Response(
+        JSON.stringify({ ok: true, mode: 'heuristic_fallback' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const mimeType = match[1];
+    const base64Data = match[2];
+
+    const prompt = `You are a strict Pakistani banking & digital wallet payment receipt fraud inspector for Amanat Direct Welfare Escrow.
+Inspect the attached image carefully and compare it against the donor's declared details:
+- Declared Amount: PKR ${body.declaredAmountPkr}
+- Declared Transaction Ref: ${body.declaredTxRef || 'not provided'}
+- Expected Official Receiver IBAN / Account: ${body.expectedIban || 'Amanat Escrow'}
+- Expected Official Account Title: ${body.expectedAccountTitle || 'Amanat'}
+- Payment Channel: ${body.expectedChannel || 'Bank/Raast/Wallet'}
+
+Return ONLY valid JSON with these exact keys:
+{
+  "is_payment_receipt": boolean, // true ONLY if this is genuinely a bank transfer, Raast, IBFT, JazzCash, EasyPaisa, SadaPay, NayaPay, or ATM/deposit receipt slip. false for selfies, landscapes, memes, blank images, CNICs, or random documents.
+  "transaction_status": "successful" | "pending" | "failed" | "unknown",
+  "extracted_amount_pkr": number | null,
+  "extracted_tx_ref": string | null,
+  "extracted_receiver": string | null,
+  "extracted_date": string | null,
+  "amount_matches": boolean,
+  "receiver_mismatch": boolean, // true ONLY if a clearly different unrelated receiver name/IBAN is shown
+  "tamper_signals": string[], // e.g. ["edited_text", "blurred_ref"] or []
+  "short_summary": string // 1 crisp sentence summarizing what was seen
+}`;
+
+    const aiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: base64Data } },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
+        }),
+      }
+    );
+
+    if (!aiRes.ok) {
+      console.warn('Gemini Vision HTTP error:', aiRes.status);
+      return new Response(
+        JSON.stringify({ ok: true, mode: 'heuristic_fallback' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const aiJson = await aiRes.json();
+    const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const parsed = JSON.parse(rawText) as {
+      is_payment_receipt?: boolean;
+      transaction_status?: 'successful' | 'pending' | 'failed' | 'unknown';
+      extracted_amount_pkr?: number | null;
+      extracted_tx_ref?: string | null;
+      extracted_receiver?: string | null;
+      extracted_date?: string | null;
+      amount_matches?: boolean;
+      receiver_mismatch?: boolean;
+      tamper_signals?: string[];
+      short_summary?: string;
+    };
+
+    const isReceipt = Boolean(parsed.is_payment_receipt);
+    const txStatus = parsed.transaction_status ?? 'unknown';
+    const tampers = Array.isArray(parsed.tamper_signals) ? parsed.tamper_signals : [];
+
+    // Hard block non-receipts & failed/cancelled screens immediately
+    if (!isReceipt) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: false,
+          transaction_status: txStatus,
+          trust_score: 5,
+          verdict: 'blocked',
+          reason_en:
+            'This image does not look like a valid bank, Raast, JazzCash, or EasyPaisa payment receipt. Please upload your official transfer screenshot.',
+          reason_ur:
+            'یہ تصویر کسی بینک، راست، جاز کیش یا ایزی پیسہ کی ادائیگی کی رسید نہیں لگتی۔ براہِ کرم اصل ٹرانزیکشن اسکرین شاٹ اپ لوڈ کریں۔',
+          short_summary: parsed.short_summary || 'Not a payment receipt.',
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (txStatus === 'failed') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: true,
+          transaction_status: 'failed',
+          trust_score: 10,
+          verdict: 'blocked',
+          reason_en:
+            'This receipt shows a FAILED or CANCELLED transaction. Please upload a completed/successful payment receipt.',
+          reason_ur:
+            'یہ رسید ناکام (Failed) ٹرانزیکشن دکھا رہی ہے۔ براہِ کرم مکمل اور کامیاب ادائیگی کی رسید اپ لوڈ کریں۔',
+          short_summary: parsed.short_summary || 'Failed transaction receipt.',
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Compute 0-100 Trust Score
+    let score = 55;
+    if (txStatus === 'successful') score += 20;
+    else if (txStatus === 'pending') score -= 15;
+
+    if (parsed.amount_matches) score += 15;
+    else if (
+      typeof parsed.extracted_amount_pkr === 'number' &&
+      Math.abs(parsed.extracted_amount_pkr - body.declaredAmountPkr) > 1
+    ) {
+      score -= 25;
+    }
+
+    const normDeclared = (body.declaredTxRef || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const normExtracted = (parsed.extracted_tx_ref || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (normDeclared && normExtracted && (normExtracted.includes(normDeclared) || normDeclared.includes(normExtracted))) {
+      score += 10;
+    }
+
+    if (parsed.receiver_mismatch) score -= 30;
+    if (tampers.length > 0) score -= 25;
+
+    score = Math.max(0, Math.min(100, score));
+    const verdict =
+      score >= 80 ? 'high_trust' : score >= 50 ? 'needs_review' : 'quarantined';
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        mode: 'ai_vision',
+        is_payment_receipt: true,
+        transaction_status: txStatus,
+        extracted_amount_pkr: parsed.extracted_amount_pkr ?? null,
+        extracted_tx_ref: parsed.extracted_tx_ref ?? null,
+        extracted_receiver: parsed.extracted_receiver ?? null,
+        extracted_date: parsed.extracted_date ?? null,
+        tamper_signals: tampers,
+        trust_score: score,
+        verdict,
+        short_summary: parsed.short_summary || `AI Vision Score ${score}% (${verdict})`,
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (err) {
+    console.warn('verify-receipt fallback:', err);
+    return new Response(
+      JSON.stringify({ ok: true, mode: 'heuristic_fallback' }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

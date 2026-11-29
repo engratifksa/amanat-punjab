@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { dhashHammingDistance, inspectPaymentReceipt } from './receiptForensics';
 import type {
   AdminAuditLog,
   AdminOfficer,
@@ -1602,6 +1603,22 @@ export const dataClient = {
       }
 
       if (nextStatus === 'rejected' && (don as Donation).donor_email) {
+        // 2-Strike Auto-Freeze Shield: freeze account after 2+ rejected fake/unverified pledges
+        const donorEmailLower = (don as Donation).donor_email!.trim().toLowerCase();
+        const { data: rejRows } = await supabase
+          .from('donations')
+          .select('id')
+          .eq('donor_email', donorEmailLower)
+          .eq('status', 'rejected');
+        if ((rejRows?.length ?? 0) >= 2) {
+          await supabase
+            .from('profiles')
+            .update({
+              is_frozen: true,
+              frozen_reason: `Auto-frozen after ${rejRows?.length ?? 2} rejected donation submissions.`,
+            })
+            .eq('email', donorEmailLower);
+        }
         await emitNotification(
           {
             event_type: 'donation_pledged',
@@ -2127,15 +2144,83 @@ export const dataClient = {
     const activeSettings = await getActiveSettings();
     const isDemoMode = activeSettings.app_mode === 'training';
 
-    // 3-Layer Donor Anti-Duplicate Shield (Normalized Tx Ref + Receipt Image SHA-256 Fingerprint)
-    const normRef = normalizeTxRef(input.transaction_ref);
-    const proofHash = input.payment_proof_url ? await sha256Hex(input.payment_proof_url) : null;
+    // 1. Compulsory Payment Receipt Attachment
+    if (!input.payment_proof_url) {
+      throw new Error(
+        'Payment Receipt Required: Please upload a clear screenshot or photo of your Raast / IBFT / JazzCash / EasyPaisa transfer receipt before submitting. | ادائیگی کی رسید اپ لوڈ کرنا لازمی ہے۔'
+      );
+    }
+
+    const cleanDonorEmail = input.donor_email?.trim().toLowerCase() || '';
 
     const existingDonations: Donation[] = supabase
       ? (((await supabase.from('donations').select('*').eq('is_demo', isDemoMode)).data ??
           []) as Donation[])
       : (await localDb.donations.toArray()).filter((d) => Boolean(d.is_demo) === isDemoMode);
 
+    // 2. Account Freeze & Pending-Pledge Rate Limit Shield (Max 3 Pending + 2-Strike Auto-Freeze)
+    if (cleanDonorEmail) {
+      if (supabase) {
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('is_frozen, frozen_reason')
+          .eq('email', cleanDonorEmail)
+          .maybeSingle();
+        if (prof && (prof as { is_frozen?: boolean }).is_frozen) {
+          throw new Error(
+            `Account Temporarily Paused: ${(prof as { frozen_reason?: string }).frozen_reason || 'Multiple unverified/rejected submissions detected.'} Please contact support@amanatpunjab.org for review. | آپ کا اکاؤنٹ عارضی طور پر معطل ہے، براہِ کرم support@amanatpunjab.org پر رابطہ کریں۔`
+          );
+        }
+      }
+
+      const donorRejectedCount = existingDonations.filter(
+        (d) =>
+          d.donor_email?.trim().toLowerCase() === cleanDonorEmail && d.status === 'rejected'
+      ).length;
+      if (donorRejectedCount >= 2) {
+        throw new Error(
+          'Account Temporarily Paused: 2 or more previous pledges could not be verified on bank statements. Please contact support@amanatpunjab.org before submitting again. | دو یا زیادہ غیر تصدیق شدہ رسیدوں کی وجہ سے مزید اندراج عارضی طور پر روک دیا گیا ہے۔'
+        );
+      }
+
+      const donorPendingCount = existingDonations.filter(
+        (d) =>
+          d.donor_email?.trim().toLowerCase() === cleanDonorEmail &&
+          (d.status === 'pledged_pending_verify' || d.status === 'partial_approved')
+      ).length;
+      if (donorPendingCount >= 3) {
+        throw new Error(
+          'Pending Limit Reached (Max 3): You already have 3 pledges awaiting Admin bank verification. Once any one is confirmed, you can submit new contributions. | آپ کی 3 ادائیگیاں تصدیق کے مراحل میں ہیں، براہِ کرم تصدیق کا انتظار کریں۔'
+        );
+      }
+    }
+
+    // 3. Smart Receipt Intelligence Engine (Local Forensics + Gemini Vision AI + 64-bit dHash)
+    const escrow = activeSettings.escrow_accounts;
+    const expectedEntry = escrow?.[input.payment_channel];
+    const expectedAccount = expectedEntry?.value || escrow?.raast?.value;
+    const expectedTitle =
+      expectedEntry?.accountTitle || escrow?.raast?.accountTitle || 'Amanat Direct Welfare';
+
+    const forensic = await inspectPaymentReceipt({
+      imageDataUrl: input.payment_proof_url,
+      declaredAmountPkr: input.amount_pkr,
+      declaredTxRef: input.transaction_ref.trim(),
+      expectedIban: expectedAccount,
+      expectedAccountTitle: expectedTitle,
+      expectedChannel: input.payment_channel,
+    });
+
+    if (forensic.verdict === 'blocked') {
+      throw new Error(
+        forensic.blocked_reason ||
+          'Uploaded attachment could not be verified as a valid payment receipt. Please upload your official transfer screenshot.'
+      );
+    }
+
+    // 4. 4-Layer Donor Anti-Duplicate Shield (Normalized Tx Ref + Exact SHA-256 + Perceptual dHash)
+    const normRef = normalizeTxRef(input.transaction_ref);
+    const proofHash = await sha256Hex(input.payment_proof_url);
     const activeNonRejected = existingDonations.filter((d) => d.status !== 'rejected');
 
     if (normRef) {
@@ -2164,11 +2249,22 @@ export const dataClient = {
       }
     }
 
+    if (forensic.dhash) {
+      const nearDup = activeNonRejected.find(
+        (d) => d.receipt_dhash && dhashHammingDistance(d.receipt_dhash, forensic.dhash) <= 6
+      );
+      if (nearDup) {
+        throw new Error(
+          `Re-used or Cropped Receipt Detected: This image visually matches an already-submitted receipt (Ref "${nearDup.transaction_ref}", PKR ${nearDup.amount_pkr.toLocaleString('en-PK')}). Please upload a new transfer receipt. | یہ رسید پہلے اپ لوڈ کی گئی رسید سے مشابہت رکھتی ہے۔`
+        );
+      }
+    }
+
     const uploadedProof = await uploadMediaToStorage(input.payment_proof_url, 'payment-proofs');
     const donation: Donation = {
       id: generateId('don'),
       donor_id: null,
-      donor_email: input.donor_email?.trim() || null,
+      donor_email: cleanDonorEmail || null,
       case_id: input.case_id,
       campaign_id: input.campaign_id,
       amount_pkr: input.amount_pkr,
@@ -2177,6 +2273,10 @@ export const dataClient = {
       payment_proof_url: uploadedProof,
       payment_proof_hash: proofHash,
       normalized_tx_ref: normRef,
+      receipt_dhash: forensic.dhash,
+      receipt_trust_score: forensic.trust_score,
+      receipt_ai_verdict: forensic.verdict,
+      receipt_ai_summary: forensic.summary,
       status: 'pledged_pending_verify',
       receipt_qr_hash: generateReceiptHash(input.target_code),
       created_at: new Date().toISOString(),

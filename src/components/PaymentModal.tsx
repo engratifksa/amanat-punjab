@@ -79,10 +79,16 @@ export function PaymentModal({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [honeypot, setHoneypot] = useState('');
+  const openedAtRef = useRef<number>(Date.now());
   const [completedDonation, setCompletedDonation] = useState<Donation | null>(
     existingDonation
   );
   const qrWrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (target) openedAtRef.current = Date.now();
+  }, [target]);
 
   useEffect(() => {
     if (defaultDonorEmail) setDonorEmail(defaultDonorEmail);
@@ -104,8 +110,20 @@ export function PaymentModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Anti-Bot Honeypot & Human Speed Trap
+    if (honeypot.trim().length > 0) return;
+    if (Date.now() - openedAtRef.current < 2500) {
+      setSubmitError('Please take a moment to review your transfer details before submitting.');
+      return;
+    }
     const numericAmount = Number(amount);
     if (!numericAmount || numericAmount <= 0 || !txRef.trim()) return;
+    if (!proofUrl) {
+      setSubmitError(
+        'Payment Receipt Attachment Is Mandatory: Please upload a clear screenshot or photo of your transfer receipt so Amanat Shield can verify it. | ادائیگی کی رسید اپ لوڈ کرنا لازمی ہے۔'
+      );
+      return;
+    }
     setSubmitError(null);
     setSubmitting(true);
     try {
@@ -356,14 +374,26 @@ export function PaymentModal({
                   </div>
                 </div>
 
+                {/* Invisible Anti-Bot Honeypot */}
+                <input
+                  type="text"
+                  name="website_hp"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="hidden"
+                  aria-hidden="true"
+                />
+
                 <SmartImageCapture
-                  label={t('payment.proofLabel')}
+                  label={`${t('payment.proofLabel')} *`}
                   value={proofUrl}
                   onChange={(val) => {
                     setProofUrl(val);
                     setSubmitError(null);
                   }}
-                  helperText="Take a photo of your transfer receipt or upload from gallery (auto-compressed, croppable & SHA-256 duplicate-checked)"
+                  helperText="Compulsory: Upload a clear screenshot/photo of your Raast, IBFT, JazzCash, or EasyPaisa receipt (Amanat Shield auto-inspects receipt authenticity & perceptual duplicates)"
                 />
 
                 {submitError && (
@@ -377,10 +407,10 @@ export function PaymentModal({
                   variant="gold"
                   size="lg"
                   className="w-full"
-                  disabled={submitting}
+                  disabled={submitting || !proofUrl}
                 >
                   <ShieldCheck className="h-5 w-5" />
-                  <span>{submitting ? 'Recording...' : t('payment.submit')}</span>
+                  <span>{submitting ? 'Inspecting Receipt & Recording...' : t('payment.submit')}</span>
                 </Button>
               </form>
             </>

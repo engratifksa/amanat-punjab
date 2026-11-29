@@ -1,11 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { X, ShieldCheck, UserCheck, HeartHandshake, ClipboardCheck, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  ShieldCheck,
+  UserCheck,
+  HeartHandshake,
+  ClipboardCheck,
+  AlertCircle,
+  MailCheck,
+  KeyRound,
+} from 'lucide-react';
 import type { AuthUserSession } from '@/types/amanat';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 import { supabase } from '@/lib/dataClient';
 import { Badge, Button, Input, Select } from './ui/primitives';
 
 export const PENDING_OAUTH_KEY = 'amanat_pending_oauth_role_v1';
+const EMAIL_OTP_ENDPOINT = 'https://lizwbjvngqdqntqhnude.supabase.co/functions/v1/email-otp';
 
 interface UserAuthModalProps {
   isOpen: boolean;
@@ -28,10 +38,25 @@ export function UserAuthModal({
   const [submitting, setSubmitting] = useState(false);
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
 
+  // Amanat Shield: 6-digit Email OTP Verification + Honeypot + Human Dwell-Time Trap
+  const [otpStep, setOtpStep] = useState<'idle' | 'code_sent'>('idle');
+  const [otpCode, setOtpCode] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [otpStatus, setOtpStatus] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [honeypot, setHoneypot] = useState('');
+  const openedAtRef = useRef<number>(Date.now());
+
   useEffect(() => {
     if (isOpen) {
       setRole(defaultRole);
       setOauthNotice(null);
+      setOtpStep('idle');
+      setOtpCode('');
+      setChallengeToken('');
+      setOtpStatus(null);
+      setOtpError(null);
+      openedAtRef.current = Date.now();
     }
   }, [defaultRole, isOpen]);
 
@@ -44,11 +69,12 @@ export function UserAuthModal({
 
   const handleRealGoogleOAuth = async () => {
     if (!supabase) {
-      await handleSignIn('google');
+      setOauthNotice('Live Supabase auth is required for Google OAuth.');
       return;
     }
     setSubmitting(true);
     setOauthNotice(null);
+    setOtpError(null);
     try {
       localStorage.setItem(
         PENDING_OAUTH_KEY,
@@ -62,7 +88,7 @@ export function UserAuthModal({
       });
       if (error) {
         setOauthNotice(
-          `Google OAuth provider is not enabled in Supabase Dashboard yet (${error.message}). You can enable it under Authentication → Providers → Google, or continue instantly below.`
+          `Could not launch Google Sign-In (${error.message}). You can verify your email with a 6-digit code below.`
         );
       }
     } catch (err) {
@@ -72,34 +98,89 @@ export function UserAuthModal({
     }
   };
 
-  const handleSignIn = async (provider: 'google' | 'email', e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const resolvedEmail =
-      email.trim() ||
-      (role === 'verifier'
-        ? 'volunteer.verifier@gmail.com'
-        : role === 'beneficiary'
-        ? 'family.applicant@gmail.com'
-        : 'generous.donor@gmail.com');
-    const resolvedName =
-      fullName.trim() ||
-      (role === 'verifier'
-        ? 'Haji Muhammad Tariq'
-        : role === 'beneficiary'
-        ? 'Muhammad Akram'
-        : 'Overseas Donor');
+  const handleSendEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (honeypot.trim().length > 0) return;
+    if (Date.now() - openedAtRef.current < 1800) {
+      setOtpError('Please review your name and email before requesting a code.');
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = fullName.trim();
+    if (!cleanName || cleanName.length < 2) {
+      setOtpError('Please enter your full name.');
+      return;
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setOtpError('Please enter a valid email address (e.g. you@gmail.com).');
+      return;
+    }
 
     setSubmitting(true);
+    setOtpError(null);
+    setOtpStatus(null);
     try {
+      const res = await fetch(EMAIL_OTP_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'send', email: cleanEmail, role }),
+      });
+      const data = (await res.json()) as { ok?: boolean; challengeToken?: string; error?: string };
+      if (!res.ok || !data.ok || !data.challengeToken) {
+        throw new Error(data.error || 'Could not send verification code. Please try again.');
+      }
+      setChallengeToken(data.challengeToken);
+      setOtpStep('code_sent');
+      setOtpStatus(
+        `6-digit verification code sent from notifications@amanatpunjab.org to ${cleanEmail}. Check your inbox!`
+      );
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Failed to send verification code.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (honeypot.trim().length > 0) return;
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanCode = otpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanCode.length !== 6) {
+      setOtpError('Please enter the exact 6-digit code sent to your email.');
+      return;
+    }
+
+    setSubmitting(true);
+    setOtpError(null);
+    try {
+      const res = await fetch(EMAIL_OTP_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'verify',
+          email: cleanEmail,
+          code: cleanCode,
+          challengeToken,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; verifiedEmail?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Invalid or expired verification code.');
+      }
+
       await onSuccess({
         id: `usr-${Date.now().toString(36)}`,
-        email: resolvedEmail,
-        full_name: resolvedName,
+        email: cleanEmail,
+        full_name: fullName.trim() || 'Amanat User',
         role,
-        provider,
+        provider: 'email',
         district,
         tehsil,
       });
+    } catch (err) {
+      setOtpError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
       setSubmitting(false);
     }
@@ -124,15 +205,15 @@ export function UserAuthModal({
               className="mb-2 bg-gold-500/20 text-gold-200 border-gold-400/30"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              Zero-Cost Google OAuth &amp; Role Access
+              Amanat Shield · Verified Access Only
             </Badge>
             <h2 className="text-lg font-extrabold">Sign In / Create Account</h2>
             <p className="mt-0.5 text-xs text-emerald-100/80">
               {role === 'donor'
-                ? 'Optional for donors — unlocks your personal Zakat & Receipt Dashboard.'
+                ? 'Verified Google or Email OTP sign-in unlocks your Zakat & Receipt Dashboard.'
                 : role === 'beneficiary'
-                ? 'Instant sign-up (no approval wait) to submit confidential requests.'
-                : 'Sign in first, then submit your Portrait Photo & 13-digit CNIC for Admin approval.'}
+                ? 'Verified sign-in to submit confidential, CNIC-protected requests.'
+                : 'Sign in with Google first, then submit your Portrait Photo & 13-digit CNIC for Admin approval.'}
             </p>
           </div>
           <button
@@ -157,7 +238,11 @@ export function UserAuthModal({
             <button
               key={id}
               type="button"
-              onClick={() => setRole(id)}
+              onClick={() => {
+                setRole(id);
+                setOtpStep('idle');
+                setOtpError(null);
+              }}
               className={`flex items-center justify-center gap-1 py-3 transition ${
                 role === id
                   ? 'bg-emerald-50 text-emerald-950 border-b-2 border-emerald-700'
@@ -170,15 +255,29 @@ export function UserAuthModal({
           ))}
         </div>
 
-        <form onSubmit={(e) => handleSignIn('email', e)} className="p-6 space-y-4">
+        <form
+          onSubmit={otpStep === 'code_sent' ? handleVerifyEmailOtp : handleSendEmailOtp}
+          className="p-6 space-y-4"
+        >
+          {/* Invisible Anti-Bot Honeypot */}
+          <input
+            type="text"
+            name="website_hp"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+            className="hidden"
+            aria-hidden="true"
+          />
+
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Full Name
-              </label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Full Name</label>
               <Input
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
+                disabled={otpStep === 'code_sent'}
                 placeholder={
                   role === 'verifier'
                     ? 'e.g. Haji Muhammad Tariq (accredited) or your name'
@@ -195,6 +294,7 @@ export function UserAuthModal({
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                disabled={otpStep === 'code_sent'}
                 placeholder="you@gmail.com"
               />
             </div>
@@ -230,49 +330,101 @@ export function UserAuthModal({
                 </div>
               </div>
             )}
+
+            {otpStep === 'code_sent' && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
+                <p className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
+                  <MailCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>{otpStatus}</span>
+                </p>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-emerald-950">
+                    Enter 6-Digit Email Verification Code
+                  </label>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="e.g. 482910"
+                    className="font-mono text-center text-base tracking-[0.35em] font-extrabold"
+                    autoFocus
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpStep('idle');
+                    setOtpCode('');
+                    setOtpError(null);
+                  }}
+                  className="text-[11px] font-bold text-emerald-800 underline"
+                >
+                  Change email or resend code
+                </button>
+              </div>
+            )}
           </div>
 
+          {otpError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-900 flex items-start gap-1.5">
+              <AlertCircle className="h-4 w-4 text-rose-700 shrink-0 mt-0.5" />
+              <span>{otpError}</span>
+            </div>
+          )}
+
           {oauthNotice && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
               <p className="flex items-start gap-1.5 font-semibold">
                 <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                 <span>{oauthNotice}</span>
               </p>
-              <Button
-                type="button"
-                variant="gold"
-                size="sm"
-                className="w-full"
-                onClick={() => handleSignIn('google')}
-              >
-                Continue Immediately (Quick Session)
-              </Button>
             </div>
           )}
 
           {/* Primary Google Sign-In Button */}
-          <Button
-            type="button"
-            variant="primary"
-            size="lg"
-            className="w-full"
-            disabled={submitting}
-            onClick={handleRealGoogleOAuth}
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
-              <path
-                fill="#FFFFFF"
-                d="M21.35 11.1H12v2.98h5.35c-.23 1.5-1.74 4.4-5.35 4.4-3.22 0-5.85-2.67-5.85-5.98S8.78 6.52 12 6.52c1.83 0 3.06.78 3.76 1.45l2.56-2.47C16.68 3.97 14.55 3 12 3 7.03 3 3 7.03 3 12s4.03 9 9 9c5.2 0 8.65-3.65 8.65-8.8 0-.59-.06-1.04-.15-1.1z"
-              />
-            </svg>
-            <span>
-              {submitting ? 'Signing in...' : `Continue with Google as ${role.charAt(0).toUpperCase() + role.slice(1)}`}
-            </span>
-          </Button>
+          {otpStep === 'idle' && (
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled={submitting}
+              onClick={handleRealGoogleOAuth}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+                <path
+                  fill="#FFFFFF"
+                  d="M21.35 11.1H12v2.98h5.35c-.23 1.5-1.74 4.4-5.35 4.4-3.22 0-5.85-2.67-5.85-5.98S8.78 6.52 12 6.52c1.83 0 3.06.78 3.76 1.45l2.56-2.47C16.68 3.97 14.55 3 12 3 7.03 3 3 7.03 3 12s4.03 9 9 9c5.2 0 8.65-3.65 8.65-8.8 0-.59-.06-1.04-.15-1.1z"
+                />
+              </svg>
+              <span>
+                {submitting
+                  ? 'Signing in...'
+                  : `Continue with Google as ${role.charAt(0).toUpperCase() + role.slice(1)}`}
+              </span>
+            </Button>
+          )}
 
           {role !== 'verifier' && (
-            <Button type="submit" variant="outline" size="md" className="w-full" disabled={submitting}>
-              Continue with Email
+            <Button
+              type="submit"
+              variant={otpStep === 'code_sent' ? 'gold' : 'outline'}
+              size="md"
+              className="w-full"
+              disabled={submitting}
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>
+                {submitting
+                  ? otpStep === 'code_sent'
+                    ? 'Verifying Code...'
+                    : 'Sending 6-Digit Code...'
+                  : otpStep === 'code_sent'
+                  ? 'Verify Code & Sign In'
+                  : 'Send 6-Digit Verification Code to Email'}
+              </span>
             </Button>
           )}
         </form>
