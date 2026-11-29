@@ -88,10 +88,13 @@ Return ONLY valid JSON with these exact keys:
 }`;
 
     const aiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiKey,
+        },
         body: JSON.stringify({
           contents: [
             {
@@ -110,9 +113,10 @@ Return ONLY valid JSON with these exact keys:
     );
 
     if (!aiRes.ok) {
-      console.warn('Gemini Vision HTTP error:', aiRes.status);
+      const errTxt = (await aiRes.text()).slice(0, 220);
+      console.warn('Gemini Vision HTTP error:', aiRes.status, errTxt);
       return new Response(
-        JSON.stringify({ ok: true, mode: 'heuristic_fallback' }),
+        JSON.stringify({ ok: true, mode: 'heuristic_fallback', fallback_status: aiRes.status, fallback_detail: errTxt }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
