@@ -88,45 +88,48 @@ Return ONLY valid JSON with these exact keys:
 }`;
 
     const MODELS = [
-      'gemini-3.8-flash',
-      'gemini-3.8-flash-lite',
       'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
+      'gemini-3.8-flash',
     ];
     let aiRes: Response | null = null;
     let usedModel = '';
     for (const model of MODELS) {
-      const attempt = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiKey,
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { inline_data: { mime_type: mimeType, data: base64Data } },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1,
+      try {
+        const attempt = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
             },
-          }),
+            signal: AbortSignal.timeout(7000),
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    { inline_data: { mime_type: mimeType, data: base64Data } },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.1,
+              },
+            }),
+          }
+        );
+        if (attempt.ok) {
+          aiRes = attempt;
+          usedModel = model;
+          break;
         }
-      );
-      if (attempt.ok) {
+        console.warn(`Gemini Vision ${model} HTTP ${attempt.status}`);
         aiRes = attempt;
-        usedModel = model;
-        break;
+      } catch (attemptErr) {
+        console.warn(`Gemini Vision ${model} timeout/error:`, attemptErr);
       }
-      console.warn(`Gemini Vision ${model} HTTP ${attempt.status}`);
-      aiRes = attempt;
     }
 
     if (!aiRes || !aiRes.ok) {
