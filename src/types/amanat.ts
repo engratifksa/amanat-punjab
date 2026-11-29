@@ -131,6 +131,8 @@ export interface CrowdfundingCampaign {
   video_enabled?: boolean;
   video_url?: string | null;
   video_privacy_mode?: VideoPrivacyMode;
+  invoice_trust_score?: number | null;
+  invoice_ai_summary?: string | null;
   is_demo?: boolean;
 }
 
@@ -171,6 +173,8 @@ export interface WelfareCase {
   video_enabled?: boolean;
   video_url?: string | null;
   video_privacy_mode?: VideoPrivacyMode;
+  invoice_trust_score?: number | null;
+  invoice_ai_summary?: string | null;
   is_demo?: boolean;
 }
 
@@ -217,6 +221,8 @@ export interface Donation {
   video_enabled?: boolean;
   video_url?: string | null;
   video_privacy_mode?: VideoPrivacyMode;
+  invoice_trust_score?: number | null;
+  invoice_ai_summary?: string | null;
   is_demo?: boolean;
 }
 
@@ -284,6 +290,12 @@ export interface EmailGatewayConfig {
   edgeFunctionUrl: string;
 }
 
+export interface SecurityControlsConfig {
+  verifierInviteOnly: boolean;
+  verifierInviteCode: string;
+  turnstileSiteKey: string;
+}
+
 export interface AppSettings {
   id: 'global';
   app_mode?: AppDataMode;
@@ -291,6 +303,7 @@ export interface AppSettings {
   escrow_accounts: EscrowAccounts;
   telegram_config: TelegramSecurityConfig;
   email_gateway?: EmailGatewayConfig;
+  security_controls?: SecurityControlsConfig;
   admin_password_hash: string;
   recovery_code_hash?: string | null;
   recovery_expires_at?: string | null;

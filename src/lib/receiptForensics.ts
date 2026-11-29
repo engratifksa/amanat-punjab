@@ -203,3 +203,106 @@ export async function inspectPaymentReceipt(params: {
     mode: 'local_forensic',
   };
 }
+
+/** Inspect Beneficiary Hospital Quotation / Medical Prescription / Vendor Invoice */
+export async function inspectBeneficiaryInvoice(params: {
+  imageDataUrl: string;
+  declaredAmountPkr: number;
+  vendorName: string;
+  caseCategory: string;
+}): Promise<{
+  trust_score: number;
+  verdict: ReceiptVerdict;
+  summary: string;
+  blocked_reason?: string;
+}> {
+  if (!params.imageDataUrl.startsWith('data:image/')) {
+    return { trust_score: 70, verdict: 'needs_review', summary: 'External document link attached' };
+  }
+  const local = await analyzeReceiptImageLocally(params.imageDataUrl);
+  if (local.width > 0 && (local.width < 160 || local.height < 160)) {
+    return {
+      trust_score: 0,
+      verdict: 'blocked',
+      summary: 'Invoice image too small.',
+      blocked_reason:
+        'Uploaded invoice/prescription image is too small to read. Please upload a clear photo of the official bill. | بل یا نسخے کی واضح تصویر اپ لوڈ کریں۔',
+    };
+  }
+  if (local.width > 0 && local.stdDev < 6) {
+    return {
+      trust_score: 0,
+      verdict: 'blocked',
+      summary: 'Blank invoice image detected.',
+      blocked_reason:
+        'This image appears blank. Please upload a clear photo of your hospital quotation, prescription, or vendor bill. | یہ خالی تصویر ہے، براہِ کرم اصل بل کی تصویر اپ لوڈ کریں۔',
+    };
+  }
+
+  try {
+    const res = await fetch(`${SUPABASE_FUNCTIONS_BASE}/verify-receipt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        documentType: 'beneficiary_invoice',
+        imageDataUrl: params.imageDataUrl,
+        declaredAmountPkr: params.declaredAmountPkr,
+        declaredTxRef: '',
+        vendorName: params.vendorName,
+        caseCategory: params.caseCategory,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        ok?: boolean;
+        mode?: 'ai_vision' | 'heuristic_fallback';
+        trust_score?: number;
+        verdict?: ReceiptVerdict;
+        reason_en?: string;
+        reason_ur?: string;
+        short_summary?: string;
+      };
+      if (data.ok && data.mode === 'ai_vision' && data.verdict) {
+        return {
+          trust_score: data.trust_score ?? 65,
+          verdict: data.verdict,
+          summary: data.short_summary || `Invoice AI Check: ${data.verdict}`,
+          blocked_reason:
+            data.verdict === 'blocked'
+              ? `${data.reason_en || 'Uploaded image does not appear to be a valid bill or prescription.'}${data.reason_ur ? ` | ${data.reason_ur}` : ''}`
+              : undefined,
+        };
+      }
+    }
+  } catch {
+    // Graceful local fallback
+  }
+
+  return {
+    trust_score: 76,
+    verdict: 'needs_review',
+    summary: 'Document contrast & dimensions verified locally (awaiting Field Verifier inspection)',
+  };
+}
+
+/** Verify Cloudflare Turnstile token server-side (graceful no-op when siteKey is not configured) */
+export async function verifyTurnstileToken(
+  token: string | null,
+  siteKey?: string | null
+): Promise<void> {
+  if (!siteKey?.trim()) return;
+  if (!token?.trim()) {
+    throw new Error(
+      'Please complete the human verification check (Cloudflare Turnstile) before submitting.'
+    );
+  }
+  const res = await fetch(`${SUPABASE_FUNCTIONS_BASE}/verify-turnstile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: token.trim() }),
+  });
+  const data = (await res.json()) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Bot verification failed. Please retry the check.');
+  }
+}

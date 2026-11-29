@@ -14,12 +14,15 @@ const corsHeaders = {
 };
 
 interface VerifyReceiptRequest {
+  documentType?: 'donor_receipt' | 'beneficiary_invoice';
   imageDataUrl: string;
   declaredAmountPkr: number;
   declaredTxRef: string;
   expectedIban?: string;
   expectedAccountTitle?: string;
   expectedChannel?: string;
+  vendorName?: string;
+  caseCategory?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -65,7 +68,28 @@ Deno.serve(async (req: Request) => {
     const mimeType = match[1];
     const base64Data = match[2];
 
-    const prompt = `You are a strict Pakistani banking & digital wallet payment receipt fraud inspector for Amanat Direct Welfare Escrow.
+    const isBeneficiaryInvoice = body.documentType === 'beneficiary_invoice';
+    const prompt = isBeneficiaryInvoice
+      ? `You are a Pakistani welfare case document inspector for Amanat Direct Welfare Escrow.
+Inspect the attached image and compare it against the applicant's declared request:
+- Requested Amount: PKR ${body.declaredAmountPkr}
+- Case Category: ${body.caseCategory || 'welfare'}
+- Named Vendor / Hospital / Institution: ${body.vendorName || 'not provided'}
+
+Return ONLY valid JSON with these exact keys:
+{
+  "is_payment_receipt": boolean, // true ONLY if this is genuinely a hospital quotation, medical prescription, pharmacy bill, school/university fee challan, utility bill, rent agreement, or vendor quotation/invoice. false for selfies, landscapes, memes, blank images, or unrelated photos.
+  "transaction_status": "successful",
+  "extracted_amount_pkr": number | null,
+  "extracted_tx_ref": string | null,
+  "extracted_receiver": string | null,
+  "extracted_date": string | null,
+  "amount_matches": boolean,
+  "receiver_mismatch": false,
+  "tamper_signals": string[],
+  "short_summary": string
+}`
+      : `You are a strict Pakistani banking & digital wallet payment receipt fraud inspector for Amanat Direct Welfare Escrow.
 Inspect the attached image carefully and compare it against the donor's declared details:
 - Declared Amount: PKR ${body.declaredAmountPkr}
 - Declared Transaction Ref: ${body.declaredTxRef || 'not provided'}
@@ -75,16 +99,16 @@ Inspect the attached image carefully and compare it against the donor's declared
 
 Return ONLY valid JSON with these exact keys:
 {
-  "is_payment_receipt": boolean, // true ONLY if this is genuinely a bank transfer, Raast, IBFT, JazzCash, EasyPaisa, SadaPay, NayaPay, or ATM/deposit receipt slip. false for selfies, landscapes, memes, blank images, CNICs, or random documents.
+  "is_payment_receipt": boolean,
   "transaction_status": "successful" | "pending" | "failed" | "unknown",
   "extracted_amount_pkr": number | null,
   "extracted_tx_ref": string | null,
   "extracted_receiver": string | null,
   "extracted_date": string | null,
   "amount_matches": boolean,
-  "receiver_mismatch": boolean, // true ONLY if a clearly different unrelated receiver name/IBAN is shown
-  "tamper_signals": string[], // e.g. ["edited_text", "blurred_ref"] or []
-  "short_summary": string // 1 crisp sentence summarizing what was seen
+  "receiver_mismatch": boolean,
+  "tamper_signals": string[],
+  "short_summary": string
 }`;
 
     const MODELS = [

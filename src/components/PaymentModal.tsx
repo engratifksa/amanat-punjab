@@ -27,12 +27,15 @@ import { downloadAmanatCertificatePDF } from '@/lib/pdfReceipt';
 import { Badge, Button, Input } from './ui/primitives';
 import { SmartImageCapture } from './SmartImageCapture';
 import { TelegramGuideModal } from './TelegramGuideModal';
+import { TurnstileWidget } from './TurnstileWidget';
+import { verifyTurnstileToken } from '@/lib/receiptForensics';
 
 interface PaymentModalProps {
   target: DonationTarget | null;
   language: 'en' | 'ur';
   escrowAccounts?: EscrowAccounts;
   defaultDonorEmail?: string;
+  turnstileSiteKey?: string;
   onClose: () => void;
   onShareTarget?: () => void;
   onSubmitPledge: (payload: {
@@ -62,6 +65,7 @@ export function PaymentModal({
   language,
   escrowAccounts,
   defaultDonorEmail = '',
+  turnstileSiteKey = '',
   onClose,
   onShareTarget,
   onSubmitPledge,
@@ -80,6 +84,7 @@ export function PaymentModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const openedAtRef = useRef<number>(Date.now());
   const [completedDonation, setCompletedDonation] = useState<Donation | null>(
     existingDonation
@@ -127,6 +132,7 @@ export function PaymentModal({
     setSubmitError(null);
     setSubmitting(true);
     try {
+      await verifyTurnstileToken(turnstileToken, turnstileSiteKey);
       const created = await onSubmitPledge({
         case_id: target.type === 'case' ? target.id : null,
         campaign_id: target.type === 'campaign' ? target.id : null,
@@ -395,6 +401,8 @@ export function PaymentModal({
                   }}
                   helperText="Compulsory: Upload a clear screenshot/photo of your Raast, IBFT, JazzCash, or EasyPaisa receipt (Amanat Shield auto-inspects receipt authenticity & perceptual duplicates)"
                 />
+
+                <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
 
                 {submitError && (
                   <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-900 leading-relaxed">

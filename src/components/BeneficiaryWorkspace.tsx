@@ -29,9 +29,12 @@ import { DualProgressBar } from './DualProgressBar';
 import { LocationPinPicker, type GeoCoordinates } from './LocationPinPicker';
 import { SmartImageCapture } from './SmartImageCapture';
 import { TelegramGuideModal } from './TelegramGuideModal';
+import { TurnstileWidget } from './TurnstileWidget';
+import { verifyTurnstileToken } from '@/lib/receiptForensics';
 
 interface BeneficiaryWorkspaceProps {
   currentUser: AuthUserSession | null;
+  turnstileSiteKey?: string;
   onOpenAuth: () => void;
   onOpenVerifierScanner: () => void;
   cases: WelfareCase[];
@@ -76,6 +79,7 @@ function formatCnic(raw: string): string {
 
 export function BeneficiaryWorkspace({
   currentUser,
+  turnstileSiteKey = '',
   onOpenAuth,
   onOpenVerifierScanner,
   cases,
@@ -106,6 +110,7 @@ export function BeneficiaryWorkspace({
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [justCreated, setJustCreated] = useState<{
     code: string;
     priorCount: number;
@@ -168,6 +173,7 @@ export function BeneficiaryWorkspace({
     setSubmitError(null);
     setSubmitting(true);
     try {
+      await verifyTurnstileToken(turnstileToken, turnstileSiteKey);
       const created = await onSubmitCase({
         category,
         funding_type: fundingType,
@@ -553,6 +559,8 @@ export function BeneficiaryWorkspace({
                 submit, and the Verification Board will be notified to review fairly.
               </div>
             )}
+
+            <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
 
             {submitError && (
               <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-bold text-rose-900">

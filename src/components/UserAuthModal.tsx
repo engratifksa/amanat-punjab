@@ -13,6 +13,8 @@ import type { AuthUserSession } from '@/types/amanat';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 import { supabase } from '@/lib/dataClient';
 import { Badge, Button, Input, Select } from './ui/primitives';
+import { TurnstileWidget } from './TurnstileWidget';
+import { verifyTurnstileToken } from '@/lib/receiptForensics';
 
 export const PENDING_OAUTH_KEY = 'amanat_pending_oauth_role_v1';
 const EMAIL_OTP_ENDPOINT = 'https://lizwbjvngqdqntqhnude.supabase.co/functions/v1/email-otp';
@@ -20,6 +22,7 @@ const EMAIL_OTP_ENDPOINT = 'https://lizwbjvngqdqntqhnude.supabase.co/functions/v
 interface UserAuthModalProps {
   isOpen: boolean;
   defaultRole: 'donor' | 'beneficiary' | 'verifier';
+  turnstileSiteKey?: string;
   onClose: () => void;
   onSuccess: (session: AuthUserSession) => Promise<void>;
 }
@@ -27,6 +30,7 @@ interface UserAuthModalProps {
 export function UserAuthModal({
   isOpen,
   defaultRole,
+  turnstileSiteKey = '',
   onClose,
   onSuccess,
 }: UserAuthModalProps) {
@@ -45,6 +49,7 @@ export function UserAuthModal({
   const [otpStatus, setOtpStatus] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const openedAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -121,6 +126,7 @@ export function UserAuthModal({
     setOtpError(null);
     setOtpStatus(null);
     try {
+      await verifyTurnstileToken(turnstileToken, turnstileSiteKey);
       const res = await fetch(EMAIL_OTP_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -366,6 +372,10 @@ export function UserAuthModal({
               </div>
             )}
           </div>
+
+          {otpStep === 'idle' && (
+            <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+          )}
 
           {otpError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-900 flex items-start gap-1.5">

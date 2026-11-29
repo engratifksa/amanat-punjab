@@ -31,11 +31,15 @@ import {
 import { SmartImageCapture } from './SmartImageCapture';
 import { VerifierDynamicIdCard } from './DigitalCards';
 import { TelegramGuideModal } from './TelegramGuideModal';
+import { TurnstileWidget } from './TurnstileWidget';
+import { verifyTurnstileToken } from '@/lib/receiptForensics';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 
 interface VerifierWorkspaceProps {
   currentUser: AuthUserSession | null;
   profiles: Profile[];
+  inviteOnly?: boolean;
+  turnstileSiteKey?: string;
   onOpenAuth: () => void;
   onApplyAsVerifier: (payload: {
     district: string;
@@ -44,6 +48,7 @@ interface VerifierWorkspaceProps {
     phone: string;
     photo_url: string;
     telegram_chat_id?: string | null;
+    invite_code?: string;
   }) => Promise<void>;
   cases: WelfareCase[];
   verifications: FieldVerification[];
@@ -67,6 +72,8 @@ interface VerifierWorkspaceProps {
 export function VerifierWorkspace({
   currentUser,
   profiles,
+  inviteOnly = false,
+  turnstileSiteKey = '',
   onOpenAuth,
   onApplyAsVerifier,
   cases,
@@ -93,6 +100,8 @@ export function VerifierWorkspace({
   const [applyPhone, setApplyPhone] = useState('');
   const [applyPhoto, setApplyPhoto] = useState<string | null>(null);
   const [applyTelegramId, setApplyTelegramId] = useState('');
+  const [applyInviteCode, setApplyInviteCode] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [showTgGuide, setShowTgGuide] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
@@ -243,6 +252,26 @@ export function VerifierWorkspace({
             helperText="Take a clear selfie or upload your portrait photo. Families will see this exact Admin-approved photo when scanning your QR at their doorstep."
           />
 
+          {inviteOnly && (
+            <div className="rounded-2xl border border-gold-300 bg-amber-50/70 p-4 space-y-2">
+              <label className="block text-xs font-extrabold text-amber-950">
+                Board Invite Code * (Invite-Only Mode Active)
+              </label>
+              <Input
+                required
+                value={applyInviteCode}
+                onChange={(e) => setApplyInviteCode(e.target.value.toUpperCase())}
+                placeholder="Enter official Board Invite Code (e.g. AMN-2026)"
+                className="font-mono font-bold uppercase tracking-wider"
+              />
+              <p className="text-[11px] text-amber-900/80">
+                Ask Master Admin or your District Lead for the active Volunteer Invite Code.
+              </p>
+            </div>
+          )}
+
+          <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+
           {applyError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800">
               {applyError}
@@ -269,8 +298,13 @@ export function VerifierWorkspace({
                 setApplyError('Please take or upload a clear portrait photo for your Official Verifier ID Card.');
                 return;
               }
+              if (inviteOnly && !applyInviteCode.trim()) {
+                setApplyError('Board Invite Code is required while Invite-Only Mode is active.');
+                return;
+              }
               setApplying(true);
               try {
+                await verifyTurnstileToken(turnstileToken, turnstileSiteKey);
                 await onApplyAsVerifier({
                   district: applyDistrict,
                   tehsil: applyTehsil,
@@ -278,6 +312,7 @@ export function VerifierWorkspace({
                   phone: applyPhone.trim(),
                   photo_url: applyPhoto,
                   telegram_chat_id: applyTelegramId.trim() || null,
+                  invite_code: applyInviteCode.trim() || undefined,
                 });
               } catch (err) {
                 setApplyError(

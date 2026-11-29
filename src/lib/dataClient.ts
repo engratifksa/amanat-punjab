@@ -1,6 +1,10 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { dhashHammingDistance, inspectPaymentReceipt } from './receiptForensics';
+import {
+  dhashHammingDistance,
+  inspectBeneficiaryInvoice,
+  inspectPaymentReceipt,
+} from './receiptForensics';
 import type {
   AdminAuditLog,
   AdminOfficer,
@@ -924,6 +928,25 @@ export const dataClient = {
       }
     }
 
+    let invoiceTrustScore: number | null = null;
+    let invoiceAiSummary: string | null = null;
+    if (input.vendor_invoice_url && input.vendor_invoice_url.startsWith('data:image/')) {
+      const invCheck = await inspectBeneficiaryInvoice({
+        imageDataUrl: input.vendor_invoice_url,
+        declaredAmountPkr: input.target_amount_pkr,
+        vendorName: input.vendor_name,
+        caseCategory: input.category,
+      });
+      if (invCheck.verdict === 'blocked') {
+        throw new Error(
+          invCheck.blocked_reason ||
+            'Uploaded image does not appear to be a valid hospital bill, prescription, or vendor invoice.'
+        );
+      }
+      invoiceTrustScore = invCheck.trust_score;
+      invoiceAiSummary = invCheck.summary;
+    }
+
     const uploadedInvoice = await uploadMediaToStorage(input.vendor_invoice_url, 'invoices');
     const count = supabase
       ? (await supabase.from('cases').select('id', { count: 'exact', head: true })).count ?? 8
@@ -970,6 +993,8 @@ export const dataClient = {
       prior_application_count: priorApplicationCount,
       prior_served_pkr: priorServedPkr,
       prior_case_codes: priorCaseCodes,
+      invoice_trust_score: invoiceTrustScore,
+      invoice_ai_summary: invoiceAiSummary,
       is_demo: isDemoMode,
     };
 
@@ -1148,6 +1173,7 @@ export const dataClient = {
     photo_url?: string | null;
     telegram_chat_id?: string | null;
     applyAsVerifier?: boolean;
+    invite_code?: string;
   }): Promise<Profile> {
     await ensureLocalSeeded();
     const cleanEmail = input.email.trim().toLowerCase();
@@ -1156,6 +1182,20 @@ export const dataClient = {
     const validAuthUuid =
       input.auth_user_id && UUID_RE.test(input.auth_user_id) ? input.auth_user_id : null;
     const activeSettings = await getActiveSettings();
+    if (
+      input.applyAsVerifier &&
+      activeSettings.security_controls?.verifierInviteOnly
+    ) {
+      const expectedCode = (activeSettings.security_controls.verifierInviteCode || '')
+        .trim()
+        .toUpperCase();
+      const enteredCode = (input.invite_code || '').trim().toUpperCase();
+      if (expectedCode && enteredCode !== expectedCode) {
+        throw new Error(
+          'Invalid Board Invite Code: Field Verifier registration is currently in Invite-Only mode. Please obtain the official Invite Code from Master Admin or your District Lead. | فیلڈ ویریفائر رجسٹریشن فی الحال صرف دعوت نامہ کوڈ (Invite Code) کے ذریعے کھلی ہے۔'
+        );
+      }
+    }
     const isDemoMode = activeSettings.app_mode === 'training';
     const uploadedPhoto = input.photo_url
       ? await uploadMediaToStorage(input.photo_url, 'verifier-photos')

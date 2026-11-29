@@ -413,6 +413,7 @@ export default function App() {
         ) : activeRole === 'beneficiary' ? (
           <BeneficiaryWorkspace
             currentUser={currentUser}
+            turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
             onOpenAuth={() => setAuthModalRole('beneficiary')}
             onOpenVerifierScanner={() => setShowVerifierScanner(true)}
             cases={cases}
@@ -427,6 +428,8 @@ export default function App() {
           <VerifierWorkspace
             currentUser={currentUser}
             profiles={profiles}
+            inviteOnly={Boolean(settings.security_controls?.verifierInviteOnly)}
+            turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
             onOpenAuth={() => setAuthModalRole('verifier')}
             onApplyAsVerifier={async ({
               district,
@@ -435,6 +438,7 @@ export default function App() {
               phone,
               photo_url,
               telegram_chat_id,
+              invite_code,
             }) => {
               if (!currentUser) return;
               const prof = await dataClient.upsertUserProfile({
@@ -447,6 +451,7 @@ export default function App() {
                 phone,
                 photo_url,
                 telegram_chat_id,
+                invite_code,
                 role: 'verifier',
                 applyAsVerifier: true,
               });
@@ -636,6 +641,7 @@ export default function App() {
       <UserAuthModal
         isOpen={authModalRole !== null}
         defaultRole={authModalRole ?? 'donor'}
+        turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
         onClose={() => setAuthModalRole(null)}
         onSuccess={handleUserAuthenticated}
       />
@@ -675,6 +681,7 @@ export default function App() {
         language={language}
         escrowAccounts={settings.escrow_accounts}
         defaultDonorEmail={currentUser?.email ?? ''}
+        turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
         onClose={() => setDonationTarget(null)}
         onShareTarget={
           donationTarget

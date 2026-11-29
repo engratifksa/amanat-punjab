@@ -29,10 +29,12 @@ import {
   Upload,
   RefreshCw,
   Video,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { VolunteerPostModal } from './VolunteerPostModal';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { BoardOfficersTab } from './BoardOfficersTab';
+import { BankReconcileModal } from './BankReconcileModal';
 import {
   parseAndVerifyBackupJson,
   triggerBackupDownload,
@@ -238,6 +240,7 @@ export function AdminWorkspace({
     isMasterAdmin ? 'crowdfunding' : 'audit'
   );
   const [donationFilter, setDonationFilter] = useState<'all' | 'quarantined' | DonationStatus>('all');
+  const [showBankReconcile, setShowBankReconcile] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [videoEditorTarget, setVideoEditorTarget] = useState<{
     type: 'campaign' | 'case';
@@ -1001,6 +1004,17 @@ export function AdminWorkspace({
                 <span className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
                   {pendingDonations.length} Pending / Partial
                 </span>
+                {isFullApprover && (
+                  <Button
+                    type="button"
+                    variant="gold"
+                    size="sm"
+                    onClick={() => setShowBankReconcile(true)}
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    <span>Bank / SMS Auto-Reconciler</span>
+                  </Button>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-1.5">
@@ -2359,6 +2373,107 @@ export function AdminWorkspace({
                       placeholder="https://<project>.supabase.co/functions/v1/dispatch-notifications"
                     />
                   </div>
+                  <div className="sm:col-span-2 rounded-2xl border border-emerald-900/15 bg-emerald-50/40 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                          <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                          Amanat Shield Phase 2 — Volunteer Invite-Only Mode &amp; Turnstile Bot Shield
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          When Invite-Only is ON, only Field Verifiers with your Board Invite Code can apply.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-950 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draftSettings.security_controls?.verifierInviteOnly)}
+                          onChange={(e) =>
+                            setDraftSettings((s) => ({
+                              ...s,
+                              security_controls: {
+                                verifierInviteOnly: e.target.checked,
+                                verifierInviteCode:
+                                  s.security_controls?.verifierInviteCode || 'AMN-2026',
+                                turnstileSiteKey: s.security_controls?.turnstileSiteKey || '',
+                              },
+                            }))
+                          }
+                          className="h-4 w-4 accent-emerald-700"
+                        />
+                        <span>Invite-Only Verifiers</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Board Invite Code (for Field Verifiers)
+                        </label>
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={draftSettings.security_controls?.verifierInviteCode ?? 'AMN-2026'}
+                            onChange={(e) =>
+                              setDraftSettings((s) => ({
+                                ...s,
+                                security_controls: {
+                                  verifierInviteOnly: Boolean(
+                                    s.security_controls?.verifierInviteOnly
+                                  ),
+                                  verifierInviteCode: e.target.value.toUpperCase(),
+                                  turnstileSiteKey: s.security_controls?.turnstileSiteKey || '',
+                                },
+                              }))
+                            }
+                            placeholder="AMN-2026"
+                            className="font-mono font-bold uppercase"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              const rnd = `AMN-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+                              setDraftSettings((s) => ({
+                                ...s,
+                                security_controls: {
+                                  verifierInviteOnly: Boolean(
+                                    s.security_controls?.verifierInviteOnly
+                                  ),
+                                  verifierInviteCode: rnd,
+                                  turnstileSiteKey: s.security_controls?.turnstileSiteKey || '',
+                                },
+                              }));
+                            }}
+                          >
+                            Random
+                          </Button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Cloudflare Turnstile Site Key (Optional — Free Bot Shield)
+                        </label>
+                        <Input
+                          value={draftSettings.security_controls?.turnstileSiteKey ?? ''}
+                          onChange={(e) =>
+                            setDraftSettings((s) => ({
+                              ...s,
+                              security_controls: {
+                                verifierInviteOnly: Boolean(
+                                  s.security_controls?.verifierInviteOnly
+                                ),
+                                verifierInviteCode:
+                                  s.security_controls?.verifierInviteCode || 'AMN-2026',
+                                turnstileSiteKey: e.target.value.trim(),
+                              },
+                            }))
+                          }
+                          placeholder="0x4AAAAAAA... (leave blank until ready)"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </fieldset>
                 <p className="text-[11px] text-slate-500">
                   Recent 3-Channel Outbox: <strong>{notifications.length}</strong> milestone
@@ -2813,6 +2928,24 @@ export function AdminWorkspace({
           </div>
         </div>
       )}
+
+      <BankReconcileModal
+        isOpen={showBankReconcile}
+        pendingDonations={pendingDonations}
+        onClose={() => setShowBankReconcile(false)}
+        onConfirmDonation={async (donationId) => {
+          await onConfirmDonation(donationId);
+        }}
+        onLogAudit={async (action, targetCode, details) => {
+          await onLogAudit({
+            actor_name: adminSession.actorName,
+            actor_role: actorRole,
+            action,
+            target_code: targetCode,
+            details,
+          });
+        }}
+      />
     </div>
   );
 }
