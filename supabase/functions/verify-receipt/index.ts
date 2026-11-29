@@ -87,39 +87,55 @@ Return ONLY valid JSON with these exact keys:
   "short_summary": string // 1 crisp sentence summarizing what was seen
 }`;
 
-    const aiRes = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': geminiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: mimeType, data: base64Data } },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
+    const MODELS = [
+      'gemini-3.8-flash',
+      'gemini-3.8-flash-lite',
+      'gemini-2.5-flash-lite',
+      'gemini-2.0-flash',
+    ];
+    let aiRes: Response | null = null;
+    let usedModel = '';
+    for (const model of MODELS) {
+      const attempt = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
           },
-        }),
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: base64Data } },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1,
+            },
+          }),
+        }
+      );
+      if (attempt.ok) {
+        aiRes = attempt;
+        usedModel = model;
+        break;
       }
-    );
+      console.warn(`Gemini Vision ${model} HTTP ${attempt.status}`);
+      aiRes = attempt;
+    }
 
-    if (!aiRes.ok) {
-      const errTxt = (await aiRes.text()).slice(0, 220);
-      console.warn('Gemini Vision HTTP error:', aiRes.status, errTxt);
+    if (!aiRes || !aiRes.ok) {
       return new Response(
-        JSON.stringify({ ok: true, mode: 'heuristic_fallback', fallback_status: aiRes.status, fallback_detail: errTxt }),
+        JSON.stringify({ ok: true, mode: 'heuristic_fallback', fallback_status: aiRes?.status ?? 500 }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+    console.log(`Gemini Vision verified with ${usedModel}`);
 
     const aiJson = await aiRes.json();
     const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
