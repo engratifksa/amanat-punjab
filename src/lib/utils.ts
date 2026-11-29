@@ -56,6 +56,16 @@ export function formatPKR(amount: number): string {
   return `PKR ${Math.round(amount).toLocaleString('en-PK')}`;
 }
 
+export function formatPKRCompact(amount: number): string {
+  const abs = Math.abs(Math.round(amount));
+  const trim = (n: number, decimals = 1) =>
+    n.toFixed(decimals).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+  if (abs >= 1_000_000_000) return `PKR ${trim(abs / 1_000_000_000, 2)}B`;
+  if (abs >= 1_000_000) return `PKR ${trim(abs / 1_000_000, 2)}M`;
+  if (abs >= 10_000) return `PKR ${trim(abs / 1_000, 1)}K`;
+  return `PKR ${abs.toLocaleString('en-PK')}`;
+}
+
 export function daysUntil(isoDate: string): number {
   const target = new Date(isoDate).getTime();
   const now = Date.now();
