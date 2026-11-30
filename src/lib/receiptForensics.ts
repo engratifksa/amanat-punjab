@@ -166,6 +166,7 @@ export async function inspectPaymentReceipt(params: {
   expectedIban?: string;
   expectedAccountTitle?: string;
   expectedChannel?: string;
+  allExpectedAccounts?: Array<{ value: string; accountTitle: string }>;
 }): Promise<ReceiptForensicResult> {
   const local = await analyzeReceiptImageLocally(params.imageDataUrl);
 
@@ -291,21 +292,62 @@ export async function inspectPaymentReceipt(params: {
       (refDigits.length >= 5 && compact.includes(refDigits)) ||
       (refDigitsOnly.length >= 5 && compact.includes(refDigitsOnly));
 
-    let score = 45;
+    // Dynamic Receiver Check against live app_settings.escrow_accounts (handles masked IBANs/numbers)
+    const candidateAccounts = [
+      ...(params.allExpectedAccounts ?? []),
+      ...(params.expectedIban || params.expectedAccountTitle
+        ? [{ value: params.expectedIban ?? '', accountTitle: params.expectedAccountTitle ?? '' }]
+        : []),
+    ];
+    let receiverMatched = false;
+    for (const acc of candidateAccounts) {
+      const accCompact = (acc.value || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+      const accDigits = (acc.value || '').replace(/\D/g, '');
+      const last4 = accDigits.length >= 4 ? accDigits.slice(-4) : '';
+      const last7 = accDigits.length >= 7 ? accDigits.slice(-7) : '';
+      const titleWords = (acc.accountTitle || '')
+        .toLowerCase()
+        .split(/\s+/)
+        .map((w) => w.replace(/[^a-z]/g, ''))
+        .filter((w) => w.length >= 4 && !['amanat', 'direct', 'welfare', 'escrow', 'bank', 'account'].includes(w));
+
+      if (
+        (accCompact.length >= 8 && compact.includes(accCompact)) ||
+        (last7 && compact.includes(last7)) ||
+        (last4 && (compact.includes(last4) || lower.includes(last4))) ||
+        (titleWords.length > 0 && titleWords.some((w) => lower.includes(w)))
+      ) {
+        receiverMatched = true;
+        break;
+      }
+    }
+
+    let score = 40;
     const notes: string[] = [`OCR matched ${hitTransferWords.slice(0, 2).join(', ')}`];
+    if (receiverMatched) {
+      score += 20;
+      notes.push('Receiver Verified (Official Escrow)');
+    } else if (candidateAccounts.length > 0) {
+      notes.push('Official Escrow Receiver NOT detected');
+    }
     if (amountFound) {
-      score += 25;
+      score += 20;
       notes.push(`PKR ${amtComma} verified`);
     } else {
       notes.push(`PKR ${amtComma} not detected`);
     }
     if (refFound) {
-      score += 20;
+      score += 15;
       notes.push('Tx Ref matched');
     } else {
       notes.push('Tx Ref not detected');
     }
     if (hitTransferWords.length >= 3) score += 5;
+
+    // Never allow High Trust if official receiver account is NOT detected on the slip
+    if (!receiverMatched && candidateAccounts.length > 0) {
+      score = Math.min(score, 45);
+    }
 
     score = Math.max(0, Math.min(95, score));
     const verdict: ReceiptVerdict =

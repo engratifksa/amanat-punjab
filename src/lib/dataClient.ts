@@ -2241,6 +2241,14 @@ export const dataClient = {
     const expectedAccount = expectedEntry?.value || escrow?.raast?.value;
     const expectedTitle =
       expectedEntry?.accountTitle || escrow?.raast?.accountTitle || 'Amanat Direct Welfare';
+    const allExpectedAccounts = escrow
+      ? Object.values(escrow)
+          .filter((entry) => Boolean(entry?.value || entry?.accountTitle))
+          .map((entry) => ({
+            value: entry.value || '',
+            accountTitle: entry.accountTitle || '',
+          }))
+      : [];
 
     const forensic = await inspectPaymentReceipt({
       imageDataUrl: input.payment_proof_url,
@@ -2249,6 +2257,7 @@ export const dataClient = {
       expectedIban: expectedAccount,
       expectedAccountTitle: expectedTitle,
       expectedChannel: input.payment_channel,
+      allExpectedAccounts,
     });
 
     if (forensic.verdict === 'blocked') {
