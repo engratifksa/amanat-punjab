@@ -5,10 +5,17 @@ import {
   inspectBeneficiaryInvoice,
   inspectPaymentReceipt,
 } from './receiptForensics';
+import {
+  extractHardwarePart,
+  formatShortDeviceTag,
+  getDeviceFingerprint,
+  haversineKm,
+} from './deviceFingerprint';
 import type {
   AdminAuditLog,
   AdminOfficer,
   AppDataMode,
+  DeviceIntegrityStatus,
   OfficerPermissionTier,
   Profile,
   CrowdfundingCampaign,
@@ -984,6 +991,7 @@ export const dataClient = {
             `INV-${caseCode}`
           );
 
+    const submitterDeviceHash = await getDeviceFingerprint();
     const newCase: WelfareCase = {
       id: generateId('case'),
       case_code: caseCode,
@@ -1016,6 +1024,7 @@ export const dataClient = {
       prior_case_codes: priorCaseCodes,
       invoice_trust_score: invoiceTrustScore,
       invoice_ai_summary: invoiceAiSummary,
+      submitter_device_hash: submitterDeviceHash,
       is_demo: isDemoMode,
     };
 
@@ -1370,6 +1379,127 @@ export const dataClient = {
     await ensureLocalSeeded();
     const activeSettings = await getActiveSettings();
     const isDemoMode = activeSettings.app_mode === 'training';
+    const currentDeviceHash = await getDeviceFingerprint();
+
+    // Fetch case, verifier profile, and verifier's recent visits for Layer 2 Anti-Collusion Shield
+    let caseRecord: WelfareCase | null = null;
+    let verifierProfile: Profile | null = null;
+    let recentVisits: FieldVerification[] = [];
+
+    if (supabase && !input.isOffline) {
+      const [caseRes, profRes, visitsRes] = await Promise.all([
+        supabase.from('cases').select('*').eq('id', input.case_id).maybeSingle(),
+        supabase.from('profiles').select('*').eq('id', input.verifier_id).maybeSingle(),
+        supabase
+          .from('field_verifications')
+          .select('*')
+          .eq('verifier_id', input.verifier_id)
+          .order('verified_at', { ascending: false })
+          .limit(5),
+      ]);
+      caseRecord = (caseRes.data as WelfareCase | null) ?? null;
+      verifierProfile = (profRes.data as Profile | null) ?? null;
+      recentVisits = ((visitsRes.data ?? []) as FieldVerification[]);
+    } else {
+      caseRecord = (await localDb.cases.get(input.case_id)) ?? null;
+      verifierProfile = (await localDb.profiles.get(input.verifier_id)) ?? null;
+      recentVisits = (await localDb.field_verifications
+        .where('verifier_id')
+        .equals(input.verifier_id)
+        .toArray())
+        .sort((a, b) => new Date(b.verified_at).getTime() - new Date(a.verified_at).getTime())
+        .slice(0, 5);
+    }
+
+    // Rule A: Hard Block if exact same device/browser submitted the Beneficiary's application
+    if (
+      caseRecord?.submitter_device_hash &&
+      caseRecord.submitter_device_hash === currentDeviceHash
+    ) {
+      try {
+        await this.logAdminAudit({
+          actor_name: verifierProfile?.full_name || 'Field Verifier',
+          actor_role: 'officer_partial',
+          action: 'COLLUSION_SAME_DEVICE_BLOCKED',
+          target_code: caseRecord.case_code,
+          details: `Blocked self-verification: verifier device ${formatShortDeviceTag(currentDeviceHash)} matched applicant submitter device`,
+        });
+      } catch {
+        // Non-blocking audit write
+      }
+      throw new Error(
+        `Self-Verification Blocked (Anti-Collusion Shield): This phone/browser is the exact same device that submitted beneficiary request ${caseRecord.case_code}. Field verification must be submitted from the accredited Field Verifier's own phone. | خود تصدیق روک دی گئی: یہ وہی موبائل/براؤزر ہے جس سے درخواست جمع کرائی گئی تھی۔`
+      );
+    }
+
+    // Auto-bind Trusted Verifier Device on their first visit if not yet bound
+    let trustedDeviceHash = verifierProfile?.trusted_device_hash ?? null;
+    if (verifierProfile && !trustedDeviceHash) {
+      trustedDeviceHash = currentDeviceHash;
+      if (supabase && !input.isOffline) {
+        await supabase
+          .from('profiles')
+          .update({ trusted_device_hash: currentDeviceHash })
+          .eq('id', verifierProfile.id);
+      } else {
+        await localDb.profiles.update(verifierProfile.id, {
+          trusted_device_hash: currentDeviceHash,
+        });
+      }
+    }
+
+    // Rule B & C: Evaluate Trusted Device, Hardware-Only Match (Incognito), and Impossible Travel
+    let deviceIntegrityStatus: DeviceIntegrityStatus = 'trusted_device';
+    const integrityNotes: string[] = [];
+
+    const submitterHw = extractHardwarePart(caseRecord?.submitter_device_hash);
+    const currentHw = extractHardwarePart(currentDeviceHash);
+    if (submitterHw && currentHw && submitterHw === currentHw) {
+      deviceIntegrityStatus = 'same_device_hardware';
+      integrityNotes.push(
+        `Matches applicant phone model/hardware (possible Incognito session on same phone)`
+      );
+    }
+
+    if (trustedDeviceHash && trustedDeviceHash !== currentDeviceHash) {
+      if (deviceIntegrityStatus === 'trusted_device') {
+        deviceIntegrityStatus = 'unregistered_device';
+      }
+      integrityNotes.push(
+        `Submitted from unregistered device ${formatShortDeviceTag(currentDeviceHash)} (registered: ${formatShortDeviceTag(trustedDeviceHash)})`
+      );
+    }
+
+    // Impossible Travel Check: > 15 km from verifier's prior visit within 10 minutes
+    if (input.verifier_lat != null && input.verifier_lng != null && recentVisits.length > 0) {
+      const nowMs = Date.now();
+      for (const prev of recentVisits) {
+        if (prev.case_id === input.case_id) continue;
+        if (prev.verifier_lat == null || prev.verifier_lng == null) continue;
+        const minsAgo = (nowMs - new Date(prev.verified_at).getTime()) / 60_000;
+        if (minsAgo >= 0 && minsAgo <= 10) {
+          const distKm = haversineKm(
+            prev.verifier_lat,
+            prev.verifier_lng,
+            input.verifier_lat,
+            input.verifier_lng
+          );
+          if (distKm > 15) {
+            deviceIntegrityStatus = 'impossible_travel';
+            integrityNotes.push(
+              `Impossible travel: ${distKm.toFixed(1)} km from prior visit in ${Math.max(1, Math.round(minsAgo))} min`
+            );
+            break;
+          }
+        }
+      }
+    }
+
+    const deviceIntegrityNote =
+      integrityNotes.length > 0
+        ? integrityNotes.join(' · ')
+        : `Verified from trusted device ${formatShortDeviceTag(currentDeviceHash)}`;
+
     const verification: FieldVerification = {
       id: generateId('ver'),
       case_id: input.case_id,
@@ -1384,6 +1514,9 @@ export const dataClient = {
       verifier_lng: input.verifier_lng ?? null,
       distance_from_applicant_km: input.distance_from_applicant_km ?? null,
       handshake_pin_verified: Boolean(input.handshake_pin_verified),
+      verifier_device_hash: currentDeviceHash,
+      device_integrity_status: deviceIntegrityStatus,
+      device_integrity_note: deviceIntegrityNote,
       verified_at: new Date().toISOString(),
       synced: !input.isOffline,
       is_demo: isDemoMode,
@@ -1405,6 +1538,9 @@ export const dataClient = {
           verifier_lng: verification.verifier_lng,
           distance_from_applicant_km: verification.distance_from_applicant_km,
           handshake_pin_verified: verification.handshake_pin_verified,
+          verifier_device_hash: verification.verifier_device_hash,
+          device_integrity_status: verification.device_integrity_status,
+          device_integrity_note: verification.device_integrity_note,
           is_demo: isDemoMode,
         })
         .select()
@@ -1431,10 +1567,18 @@ export const dataClient = {
           case_id: item.case_id,
           verifier_id: item.verifier_id,
           visit_notes: item.visit_notes,
+          recommendation: item.recommendation ?? 'highly_deserving',
           household_members: item.household_members,
           monthly_income_pkr: item.monthly_income_pkr,
           evidence_urls: item.evidence_urls,
           gps_tehsil_tag: item.gps_tehsil_tag,
+          verifier_lat: item.verifier_lat ?? null,
+          verifier_lng: item.verifier_lng ?? null,
+          distance_from_applicant_km: item.distance_from_applicant_km ?? null,
+          handshake_pin_verified: Boolean(item.handshake_pin_verified),
+          verifier_device_hash: item.verifier_device_hash ?? null,
+          device_integrity_status: item.device_integrity_status ?? 'trusted_device',
+          device_integrity_note: item.device_integrity_note ?? null,
         });
         await supabase.from('cases').update({ status: 'field_verified' }).eq('id', item.case_id);
       }
@@ -1862,6 +2006,21 @@ export const dataClient = {
       is_accredited_verifier: accredited,
       verifier_badge_title: badge,
       verifier_qr_secret: qrSecret,
+    });
+  },
+
+  async resetVerifierTrustedDevice(profileId: string): Promise<void> {
+    await ensureLocalSeeded();
+    if (supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ trusted_device_hash: null })
+        .eq('id', profileId);
+      if (error) throw error;
+      return;
+    }
+    await localDb.profiles.update(profileId, {
+      trusted_device_hash: null,
     });
   },
 

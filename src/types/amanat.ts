@@ -103,6 +103,7 @@ export interface Profile {
   photo_url?: string | null;
   cnic_number?: string | null;
   telegram_chat_id?: string | null;
+  trusted_device_hash?: string | null;
   is_frozen?: boolean;
   frozen_reason?: string | null;
   is_demo?: boolean;
@@ -175,6 +176,7 @@ export interface WelfareCase {
   video_privacy_mode?: VideoPrivacyMode;
   invoice_trust_score?: number | null;
   invoice_ai_summary?: string | null;
+  submitter_device_hash?: string | null;
   is_demo?: boolean;
 }
 
@@ -183,6 +185,12 @@ export type VerifierRecommendation =
   | 'moderate_need'
   | 'revisit_needed'
   | 'not_eligible';
+
+export type DeviceIntegrityStatus =
+  | 'trusted_device'
+  | 'unregistered_device'
+  | 'same_device_hardware'
+  | 'impossible_travel';
 
 export interface FieldVerification {
   id: string;
@@ -200,6 +208,9 @@ export interface FieldVerification {
   verified_at: string;
   synced?: boolean;
   handshake_pin_verified?: boolean;
+  verifier_device_hash?: string | null;
+  device_integrity_status?: DeviceIntegrityStatus | null;
+  device_integrity_note?: string | null;
   is_demo?: boolean;
 }
 

@@ -542,6 +542,10 @@ export default function App() {
               await dataClient.toggleVerifierAccreditation(profileId, accredited);
               await refreshData();
             }}
+            onResetVerifierDevice={async (profileId) => {
+              await dataClient.resetVerifierTrustedDevice(profileId);
+              await refreshData();
+            }}
             onUploadCampaignReceipt={async (id, receiptUrl) => {
               await dataClient.uploadCampaignPaidReceipt(id, receiptUrl);
               await refreshData();

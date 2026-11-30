@@ -70,6 +70,7 @@ import type {
 } from '@/types/amanat';
 import { PUNJAB_DISTRICTS, makeInvoiceDataUrl } from '@/lib/seedData';
 import { formatPKR, cn } from '@/lib/utils';
+import { formatShortDeviceTag } from '@/lib/deviceFingerprint';
 import { generateSecureOtp, hashAdminPassword, sendTelegramOtp } from '@/lib/adminAuth';
 import { Badge, Button, Card, Input, Select, Textarea } from './ui/primitives';
 import { DualProgressBar } from './DualProgressBar';
@@ -160,6 +161,7 @@ interface AdminWorkspaceProps {
   }) => Promise<void>;
   onAssignVerifier: (caseId: string, verifierId: string) => Promise<void>;
   onToggleVerifier: (profileId: string, accredited: boolean) => Promise<void>;
+  onResetVerifierDevice: (profileId: string) => Promise<void>;
   onUploadCampaignReceipt: (id: string, receiptUrl: string) => Promise<void>;
   onUploadCaseReceipt: (id: string, receiptUrl: string) => Promise<void>;
   onSaveSettings: (next: AppSettings) => Promise<void>;
@@ -202,6 +204,7 @@ export function AdminWorkspace({
   onLogAudit,
   onAssignVerifier,
   onToggleVerifier,
+  onResetVerifierDevice,
   onUploadCampaignReceipt,
   onUploadCaseReceipt,
   onSaveSettings,
@@ -1537,6 +1540,27 @@ export function AdminWorkspace({
                                   GPS: {latestVer.distance_from_applicant_km.toFixed(2)} km
                                 </Badge>
                               )}
+                            {latestVer?.device_integrity_status && (
+                              <span
+                                title={latestVer.device_integrity_note || ''}
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold',
+                                  latestVer.device_integrity_status === 'trusted_device'
+                                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                                    : latestVer.device_integrity_status === 'unregistered_device'
+                                    ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                    : 'bg-rose-100 text-rose-950 border-rose-300'
+                                )}
+                              >
+                                {latestVer.device_integrity_status === 'trusted_device'
+                                  ? 'Trusted Verifier Device'
+                                  : latestVer.device_integrity_status === 'unregistered_device'
+                                  ? 'Unregistered Device — Confirm With Verifier'
+                                  : latestVer.device_integrity_status === 'same_device_hardware'
+                                  ? 'Same Phone Hardware / Incognito Alert'
+                                  : 'Impossible Travel Alert'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-slate-700">{c.anonymized_story_en}</p>
                           <p className="text-slate-500">Vendor: {c.vendor_name}</p>
@@ -1553,6 +1577,20 @@ export function AdminWorkspace({
                                   {new Date(latestVer.verified_at).toLocaleString('en-GB')}
                                 </span>
                               </div>
+                              {latestVer.device_integrity_status &&
+                                latestVer.device_integrity_status !== 'trusted_device' &&
+                                latestVer.device_integrity_note && (
+                                  <div
+                                    className={cn(
+                                      'rounded-lg px-2.5 py-1.5 text-[11px] font-bold border',
+                                      latestVer.device_integrity_status === 'unregistered_device'
+                                        ? 'bg-amber-50 border-amber-300 text-amber-950'
+                                        : 'bg-rose-50 border-rose-300 text-rose-950'
+                                    )}
+                                  >
+                                    Anti-Collusion Shield: {latestVer.device_integrity_note}
+                                  </div>
+                                )}
                               <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed bg-slate-50 rounded-lg px-2.5 py-2 border border-slate-100">
                                 &ldquo;{latestVer.visit_notes}&rdquo;
                               </p>
@@ -1719,6 +1757,45 @@ export function AdminWorkspace({
                         CNIC: {v.cnic_number || 'Pending'} {v.phone ? `· ${v.phone}` : ''}
                         {v.telegram_chat_id ? ` · TG: ${v.telegram_chat_id}` : ''}
                       </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold',
+                            v.trusted_device_hash
+                              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          )}
+                        >
+                          {v.trusted_device_hash
+                            ? `Device Bound: ${formatShortDeviceTag(v.trusted_device_hash)}`
+                            : 'Device: Awaiting 1st Visit'}
+                        </span>
+                        {canManageVerifiers && v.trusted_device_hash && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Reset trusted device for ${v.full_name}? Their next field visit will bind their new phone.`
+                                )
+                              )
+                                return;
+                              await onResetVerifierDevice(v.id);
+                              await onLogAudit({
+                                actor_name: adminSession.actorName,
+                                actor_role: actorRole,
+                                action: 'VERIFIER_DEVICE_RESET',
+                                target_code: v.full_name,
+                                details: `Reset trusted device (${formatShortDeviceTag(v.trusted_device_hash)})`,
+                              });
+                              setNotice(`Reset trusted device for ${v.full_name}.`);
+                            }}
+                            className="text-[10px] font-extrabold text-amber-800 underline hover:text-amber-950"
+                          >
+                            Reset Device
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                   {canManageVerifiers ? (

@@ -121,6 +121,7 @@ export function VerifierWorkspace({
   const [enteredHandshakePin, setEnteredHandshakePin] = useState('');
   const [recommendation, setRecommendation] =
     useState<VerifierRecommendation>('highly_deserving');
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Match ANY signed-in user against persistent Supabase profiles (never asks to sign in again!)
   const verifierProfile = currentUser
@@ -412,6 +413,7 @@ export function VerifierWorkspace({
     e.preventDefault();
     if (!activeCase || !visitNotes.trim()) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const distKm =
         verifierCoords && applicantCoords
@@ -446,6 +448,12 @@ export function VerifierWorkspace({
         simulateOffline
           ? `Saved ${activeCase.case_code} offline in IndexedDB. Tap Sync when signal returns.`
           : `Verified ${activeCase.case_code} with GPS lock and forwarded to Verification Board!`
+      );
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : 'Could not submit field verification. Please check your connection and try again.'
       );
     } finally {
       setSubmitting(false);
@@ -863,6 +871,12 @@ export function VerifierWorkspace({
                 value={evidencePhoto}
                 onChange={setEvidencePhoto}
               />
+
+              {submitError && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-900 leading-relaxed">
+                  {submitError}
+                </div>
+              )}
 
               <Button
                 type="submit"
