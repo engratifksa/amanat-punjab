@@ -178,11 +178,18 @@ export interface WelfareCase {
   is_demo?: boolean;
 }
 
+export type VerifierRecommendation =
+  | 'highly_deserving'
+  | 'moderate_need'
+  | 'revisit_needed'
+  | 'not_eligible';
+
 export interface FieldVerification {
   id: string;
   case_id: string;
   verifier_id: string;
   visit_notes: string;
+  recommendation?: VerifierRecommendation | null;
   household_members: number;
   monthly_income_pkr: number;
   evidence_urls: string[];

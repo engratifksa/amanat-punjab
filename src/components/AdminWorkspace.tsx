@@ -35,6 +35,7 @@ import { VolunteerPostModal } from './VolunteerPostModal';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { BoardOfficersTab } from './BoardOfficersTab';
 import { BankReconcileModal } from './BankReconcileModal';
+import { AdminUniversalSearch } from './AdminUniversalSearch';
 import {
   parseAndVerifyBackupJson,
   triggerBackupDownload,
@@ -672,6 +673,20 @@ export function AdminWorkspace({
           )}
         </div>
       </div>
+
+      {/* Universal Admin Board Search Bar (Respects RBAC Scope) */}
+      <AdminUniversalSearch
+        isMasterAdmin={isMasterAdmin}
+        canViewVerifiers={canViewVerifiers}
+        campaigns={campaigns}
+        cases={scopedCases}
+        donations={scopedDonations}
+        verifications={verifications}
+        verifiers={verifiers}
+        officers={officers}
+        auditLogs={auditLogs}
+        onJumpToTab={(targetTab) => setTab(targetTab)}
+      />
 
       {notice && (
         <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-center justify-between gap-3 text-sm font-semibold text-emerald-900">
@@ -1438,42 +1453,151 @@ export function AdminWorkspace({
                 </p>
               ) : (
                 fieldVerifiedCases.map((c) => {
-                  const latestVer = verifications.find((v) => v.case_id === c.id);
+                  const latestVer =
+                    [...verifications]
+                      .filter((v) => v.case_id === c.id)
+                      .sort(
+                        (a, b) =>
+                          new Date(b.verified_at).getTime() - new Date(a.verified_at).getTime()
+                      )[0] ?? null;
+                  const verifierObj = latestVer
+                    ? profiles.find((p) => p.id === latestVer.verifier_id) ?? null
+                    : null;
+                  const rec = latestVer?.recommendation ?? 'highly_deserving';
+                  const recMeta =
+                    rec === 'not_eligible'
+                      ? {
+                          label: 'NOT ELIGIBLE',
+                          badgeCls: 'bg-rose-100 text-rose-900 border-rose-300',
+                          cardCls: 'border-rose-300 bg-rose-50/50',
+                          dotCls: 'bg-rose-500',
+                        }
+                      : rec === 'revisit_needed'
+                      ? {
+                          label: 'REVISIT NEEDED',
+                          badgeCls: 'bg-amber-100 text-amber-950 border-amber-300',
+                          cardCls: 'border-amber-300 bg-amber-50/50',
+                          dotCls: 'bg-amber-500',
+                        }
+                      : rec === 'moderate_need'
+                      ? {
+                          label: 'MODERATE NEED',
+                          badgeCls: 'bg-sky-100 text-sky-950 border-sky-300',
+                          cardCls: 'border-sky-300 bg-sky-50/50',
+                          dotCls: 'bg-sky-500',
+                        }
+                      : {
+                          label: 'HIGHLY DESERVING',
+                          badgeCls: 'bg-emerald-100 text-emerald-950 border-emerald-300',
+                          cardCls: 'border-emerald-300 bg-emerald-50/50',
+                          dotCls: 'bg-emerald-500',
+                        };
                   const overCap = exceedsOfficerCap(c.target_amount_pkr);
                   const canFinal = isFullApprover && !overCap;
                   return (
                     <div
                       key={c.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4"
+                      className={cn(
+                        'flex flex-col gap-3 rounded-2xl border p-4',
+                        recMeta.cardCls
+                      )}
                     >
-                      <div className="text-xs space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono font-extrabold text-emerald-900">
-                            {c.case_code} · {c.district} ({formatPKR(c.target_amount_pkr)})
-                          </span>
-                          {c.status === 'partial_approved' && (
-                            <Badge variant="gold">
-                              Partial Approved by {c.partial_approved_by || 'Officer'}
-                            </Badge>
-                          )}
-                          {latestVer?.handshake_pin_verified && (
-                            <Badge variant="emerald">Mutual PIN Verified</Badge>
-                          )}
-                          {latestVer?.distance_from_applicant_km !== null &&
-                            latestVer?.distance_from_applicant_km !== undefined && (
-                              <Badge
-                                variant={
-                                  latestVer.distance_from_applicant_km <= 1 ? 'emerald' : 'gold'
-                                }
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="text-xs space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-extrabold text-emerald-900">
+                              {c.case_code} · {c.district} ({formatPKR(c.target_amount_pkr)})
+                            </span>
+                            {latestVer && (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold',
+                                  recMeta.badgeCls
+                                )}
                               >
-                                GPS: {latestVer.distance_from_applicant_km.toFixed(2)} km
+                                <span className={cn('h-2 w-2 rounded-full', recMeta.dotCls)} />
+                                {recMeta.label}
+                              </span>
+                            )}
+                            {c.status === 'partial_approved' && (
+                              <Badge variant="gold">
+                                Partial Approved by {c.partial_approved_by || 'Officer'}
                               </Badge>
                             )}
+                            {latestVer?.handshake_pin_verified && (
+                              <Badge variant="emerald">Mutual PIN Verified</Badge>
+                            )}
+                            {latestVer?.distance_from_applicant_km !== null &&
+                              latestVer?.distance_from_applicant_km !== undefined && (
+                                <Badge
+                                  variant={
+                                    latestVer.distance_from_applicant_km <= 1 ? 'emerald' : 'gold'
+                                  }
+                                >
+                                  GPS: {latestVer.distance_from_applicant_km.toFixed(2)} km
+                                </Badge>
+                              )}
+                          </div>
+                          <p className="text-slate-700">{c.anonymized_story_en}</p>
+                          <p className="text-slate-500">Vendor: {c.vendor_name}</p>
+
+                          {/* Full Field Verifier Ground Report Box */}
+                          {latestVer && (
+                            <div className="mt-2 rounded-xl border border-slate-200/80 bg-white/90 p-3 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                <span className="font-extrabold text-emerald-950">
+                                  Field Verifier Report — {verifierObj?.full_name || 'Accredited Verifier'}
+                                  {verifierObj?.email ? ` (${verifierObj.email})` : ''}
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  {new Date(latestVer.verified_at).toLocaleString('en-GB')}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed bg-slate-50 rounded-lg px-2.5 py-2 border border-slate-100">
+                                &ldquo;{latestVer.visit_notes}&rdquo;
+                              </p>
+                              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                                <span>
+                                  Household: <strong>{latestVer.household_members}</strong>
+                                </span>
+                                <span>
+                                  Monthly Income:{' '}
+                                  <strong>{formatPKR(latestVer.monthly_income_pkr)}</strong>
+                                </span>
+                                {latestVer.evidence_urls?.length > 0 && (
+                                  <a
+                                    href={latestVer.evidence_urls[0]}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-bold text-emerald-800 underline"
+                                  >
+                                    View Evidence Photo ({latestVer.evidence_urls.length})
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <p className="text-slate-700">{c.anonymized_story_en}</p>
-                        <p className="text-slate-500">Vendor: {c.vendor_name}</p>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 shrink-0">
+                        <div className="flex flex-wrap gap-1.5 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="border-amber-300 text-amber-900 hover:bg-amber-50"
+                            onClick={async () => {
+                              await onUpdateCaseStatus(c.id, 'pending_field_visit');
+                              await onLogAudit({
+                                actor_name: adminSession.actorName,
+                                actor_role: actorRole,
+                                action: 'CASE_REVISIT_REQUESTED',
+                                target_code: c.case_code,
+                                details: 'Returned to Field Verifier for revisit / extra proof',
+                              });
+                              setNotice(`Returned ${c.case_code} to Field Verifier for revisit.`);
+                            }}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Send Back for Revisit
+                          </Button>
                         <Button
                           variant="primary"
                           size="sm"
@@ -1540,6 +1664,7 @@ export function AdminWorkspace({
                         >
                           Reject
                         </Button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1585,8 +1710,14 @@ export function AdminWorkspace({
                       <p className="text-slate-500 truncate">
                         {v.district} · {v.tehsil}
                       </p>
+                      {v.email && (
+                        <p className="text-[11px] font-semibold text-sky-800 truncate">
+                          {v.email}
+                        </p>
+                      )}
                       <p className="font-mono text-[10px] text-emerald-800 truncate">
                         CNIC: {v.cnic_number || 'Pending'} {v.phone ? `· ${v.phone}` : ''}
+                        {v.telegram_chat_id ? ` · TG: ${v.telegram_chat_id}` : ''}
                       </p>
                     </div>
                   </div>

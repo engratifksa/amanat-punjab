@@ -21,6 +21,7 @@ import type {
   AuthUserSession,
   FieldVerification,
   Profile,
+  VerifierRecommendation,
   WelfareCase,
 } from '@/types/amanat';
 import { formatCnicInput, formatPKR } from '@/lib/utils';
@@ -58,6 +59,7 @@ interface VerifierWorkspaceProps {
     case_id: string;
     verifier_id: string;
     visit_notes: string;
+    recommendation: VerifierRecommendation;
     household_members: number;
     monthly_income_pkr: number;
     evidence_urls: string[];
@@ -117,6 +119,8 @@ export function VerifierWorkspace({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [enteredHandshakePin, setEnteredHandshakePin] = useState('');
+  const [recommendation, setRecommendation] =
+    useState<VerifierRecommendation>('highly_deserving');
 
   // Match ANY signed-in user against persistent Supabase profiles (never asks to sign in again!)
   const verifierProfile = currentUser
@@ -422,6 +426,7 @@ export function VerifierWorkspace({
         case_id: activeCase.id,
         verifier_id: verifierProfile?.id ?? 'prof-ver-1',
         visit_notes: visitNotes,
+        recommendation,
         household_members: Number(householdMembers) || 4,
         monthly_income_pkr: Number(monthlyIncome) || 15000,
         evidence_urls: evidencePhoto ? [evidencePhoto] : [],
@@ -771,6 +776,71 @@ export function VerifierWorkspace({
                     value={monthlyIncome}
                     onChange={(e) => setMonthlyIncome(e.target.value)}
                   />
+                </div>
+              </div>
+
+              {/* 4-Tier Color-Coded Field Verifier Recommendation */}
+              <div className="space-y-2">
+                <label className="block text-xs font-extrabold text-slate-800">
+                  Field Verifier Recommendation * (Color-Coded for Verification Board)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'highly_deserving',
+                        label: 'Highly Deserving',
+                        ur: 'انتہائی مستحق',
+                        dot: 'bg-emerald-500',
+                        activeCls: 'border-emerald-700 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-600/25',
+                      },
+                      {
+                        id: 'moderate_need',
+                        label: 'Moderate Need',
+                        ur: 'متوسط ضرورت',
+                        dot: 'bg-sky-500',
+                        activeCls: 'border-sky-700 bg-sky-50 text-sky-950 ring-2 ring-sky-600/25',
+                      },
+                      {
+                        id: 'revisit_needed',
+                        label: 'Revisit Needed',
+                        ur: 'دوبارہ معائنہ',
+                        dot: 'bg-amber-500',
+                        activeCls: 'border-amber-600 bg-amber-50 text-amber-950 ring-2 ring-amber-500/25',
+                      },
+                      {
+                        id: 'not_eligible',
+                        label: 'Not Eligible',
+                        ur: 'غیر مستحق',
+                        dot: 'bg-rose-500',
+                        activeCls: 'border-rose-700 bg-rose-50 text-rose-950 ring-2 ring-rose-600/25',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = recommendation === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRecommendation(opt.id)}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                          selected
+                            ? opt.activeCls
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${opt.dot}`} />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold truncate">{opt.label}</p>
+                            <p dir="rtl" className="text-[10px] opacity-80">
+                              {opt.ur}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

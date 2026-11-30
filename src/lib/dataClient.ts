@@ -14,6 +14,7 @@ import type {
   CrowdfundingCampaign,
   WelfareCase,
   FieldVerification,
+  VerifierRecommendation,
   Donation,
   CampaignCategory,
   CaseCategory,
@@ -273,6 +274,7 @@ export interface CreateVerificationInput {
   case_id: string;
   verifier_id: string;
   visit_notes: string;
+  recommendation?: VerifierRecommendation;
   household_members: number;
   monthly_income_pkr: number;
   evidence_urls: string[];
@@ -1373,6 +1375,7 @@ export const dataClient = {
       case_id: input.case_id,
       verifier_id: input.verifier_id,
       visit_notes: input.visit_notes.trim(),
+      recommendation: input.recommendation ?? 'highly_deserving',
       household_members: input.household_members,
       monthly_income_pkr: input.monthly_income_pkr,
       evidence_urls: input.evidence_urls,
@@ -1393,6 +1396,7 @@ export const dataClient = {
           case_id: verification.case_id,
           verifier_id: verification.verifier_id,
           visit_notes: verification.visit_notes,
+          recommendation: verification.recommendation,
           household_members: verification.household_members,
           monthly_income_pkr: verification.monthly_income_pkr,
           evidence_urls: verification.evidence_urls,
