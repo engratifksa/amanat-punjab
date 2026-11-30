@@ -138,25 +138,6 @@ export function BeneficiaryWorkspace({
     'all' | 'zakat_eligible' | CaseCategory
   >('all');
 
-  // Instant real-time CNIC governance check as soon as 13 digits are entered
-  const enteredCnicDigits = normalizeCnicDigits(cnic);
-  const cnicMatches =
-    enteredCnicDigits.length === 13
-      ? cases.filter((c) => normalizeCnicDigits(c.beneficiary_cnic) === enteredCnicDigits)
-      : [];
-  const activeCnicCase =
-    cnicMatches.find((c) =>
-      ['pending_admin_review', 'pending_field_visit', 'field_verified', 'approved', 'funded'].includes(
-        c.status
-      )
-    ) ?? null;
-  const priorCompletedCnicCases = cnicMatches.filter(
-    (c) => c.status === 'disbursed_to_vendor' || c.status === 'rejected'
-  );
-
-  // Any signed-in Google/Email user has instant access (never asks to sign in again!)
-  const isBeneficiarySignedIn = Boolean(currentUser);
-
   // Strict privacy: show ONLY applications belonging to the currently signed-in beneficiary
   const myCases = cases.filter((c) => {
     if (!currentUser) return false;
@@ -167,6 +148,31 @@ export function BeneficiaryWorkspace({
       (Boolean(currentUser.profile_id) && c.beneficiary_id === currentUser.profile_id)
     );
   });
+
+  // Option A Governance: Strict 1 active request per CNIC AND per Account Email
+  const ACTIVE_CASE_STATUSES = [
+    'pending_admin_review',
+    'pending_field_visit',
+    'field_verified',
+    'partial_approved',
+    'approved',
+    'funded',
+  ];
+  const enteredCnicDigits = normalizeCnicDigits(cnic);
+  const cnicMatches =
+    enteredCnicDigits.length === 13
+      ? cases.filter((c) => normalizeCnicDigits(c.beneficiary_cnic) === enteredCnicDigits)
+      : [];
+  const activeAccountCase =
+    myCases.find((c) => ACTIVE_CASE_STATUSES.includes(c.status)) ?? null;
+  const activeCnicCase =
+    cnicMatches.find((c) => ACTIVE_CASE_STATUSES.includes(c.status)) ?? activeAccountCase;
+  const priorCompletedCnicCases = cnicMatches.filter(
+    (c) => c.status === 'disbursed_to_vendor' || c.status === 'rejected'
+  );
+
+  // Any signed-in Google/Email user has instant access (never asks to sign in again!)
+  const isBeneficiarySignedIn = Boolean(currentUser);
 
   const filteredMyCases = myCases.filter((c) => {
     if (myCaseFilter === 'all') return true;

@@ -1397,6 +1397,30 @@ export function AdminWorkspace({
                             Generate Volunteer Social Post ({c.tehsil}, {c.district})
                           </Button>
                         )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-rose-300 text-rose-700 hover:bg-rose-50"
+                          onClick={async () => {
+                            const reason = window.prompt(
+                              `Reject incoming request ${c.case_code}? Enter a polite reason for the applicant:`,
+                              'Incomplete documentation or duplicate active request.'
+                            );
+                            if (reason === null) return;
+                            await onUpdateCaseStatus(c.id, 'rejected', reason.trim() || undefined);
+                            await onLogAudit({
+                              actor_name: adminSession.actorName,
+                              actor_role: actorRole,
+                              action: 'CASE_REJECTED',
+                              target_code: c.case_code,
+                              details: reason.trim() || 'Rejected during Admin Triage',
+                            });
+                            setNotice(`Request ${c.case_code} rejected and applicant notified.`);
+                          }}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject Request
+                        </Button>
                       </div>
                     </div>
                   );

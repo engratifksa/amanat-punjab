@@ -878,30 +878,49 @@ export const dataClient = {
     const activeSettings = await getActiveSettings();
     const isDemoMode = activeSettings.app_mode === 'training';
 
-    // Smart CNIC Governance: 1 active request per CNIC + Repeat-Applicant tracking
+    // Smart Governance (Option A): Strict 1 active request per CNIC AND per Account Email + Repeat tracking
     const cnicDigits = normalizeCnicDigits(input.beneficiary_cnic);
+    const accountEmailLower = (input.beneficiary_account_email || input.recipient_email || '')
+      .trim()
+      .toLowerCase();
     let priorApplicationCount = 0;
     let priorServedPkr = 0;
     let priorCaseCodes: string | null = null;
     let daysSinceLastServed: number | null = null;
 
-    if (cnicDigits.length === 13) {
-      const allModeCases: WelfareCase[] = supabase
-        ? (((await supabase.from('cases').select('*').eq('is_demo', isDemoMode)).data ??
-            []) as WelfareCase[])
-        : (await localDb.cases.toArray()).filter((c) => Boolean(c.is_demo) === isDemoMode);
+    const ACTIVE_STATUSES = new Set([
+      'pending_admin_review',
+      'pending_field_visit',
+      'field_verified',
+      'partial_approved',
+      'approved',
+      'funded',
+    ]);
 
+    const allModeCases: WelfareCase[] = supabase
+      ? (((await supabase.from('cases').select('*').eq('is_demo', isDemoMode)).data ??
+          []) as WelfareCase[])
+      : (await localDb.cases.toArray()).filter((c) => Boolean(c.is_demo) === isDemoMode);
+
+    if (accountEmailLower) {
+      const activeAccountExisting = allModeCases.find(
+        (c) =>
+          c.beneficiary_account_email?.trim().toLowerCase() === accountEmailLower &&
+          ACTIVE_STATUSES.has(c.status)
+      );
+      if (activeAccountExisting) {
+        const statusLabel = activeAccountExisting.status.replace(/_/g, ' ').toUpperCase();
+        throw new Error(
+          `Active Application Already Open on Your Account (${activeAccountExisting.case_code} — ${statusLabel}): Only one active request per account is permitted at a time so our limited funds can serve other deserving families fairly. You may apply again once your current case is completed. | آپ کے اکاؤنٹ پر پہلے سے ایک درخواست (${activeAccountExisting.case_code}) زیرِ کار ہے۔`
+        );
+      }
+    }
+
+    if (cnicDigits.length === 13) {
       const sameCnicCases = allModeCases.filter(
         (c) => normalizeCnicDigits(c.beneficiary_cnic) === cnicDigits
       );
 
-      const ACTIVE_STATUSES = new Set([
-        'pending_admin_review',
-        'pending_field_visit',
-        'field_verified',
-        'approved',
-        'funded',
-      ]);
       const activeExisting = sameCnicCases.find((c) => ACTIVE_STATUSES.has(c.status));
       if (activeExisting) {
         const statusLabel = activeExisting.status.replace(/_/g, ' ').toUpperCase();
