@@ -30,6 +30,7 @@
     "react-i18next": "^15.4.0",
     "react-parallax-tilt": "^1.7.267",
     "tailwind-merge": "^2.6.0",
+    "tesseract.js": "^7.0.0",
     "three": "^0.170.0"
   },
   "devDependencies": {

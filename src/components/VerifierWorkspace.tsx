@@ -14,6 +14,8 @@ import {
   User,
   CreditCard,
   ExternalLink,
+  Lock,
+  Pencil,
 } from 'lucide-react';
 import type {
   AuthUserSession,
@@ -99,7 +101,16 @@ export function VerifierWorkspace({
   const [applyCnic, setApplyCnic] = useState('');
   const [applyPhone, setApplyPhone] = useState('');
   const [applyPhoto, setApplyPhoto] = useState<string | null>(null);
-  const [applyTelegramId, setApplyTelegramId] = useState('');
+  const savedVerifierTelegramId =
+    (currentUser
+      ? profiles.find(
+          (p) =>
+            p.id === currentUser.profile_id ||
+            (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+        )?.telegram_chat_id ?? ''
+      : '') || '';
+  const [applyTelegramId, setApplyTelegramId] = useState(savedVerifierTelegramId);
+  const [editingTelegram, setEditingTelegram] = useState(!savedVerifierTelegramId);
   const [applyInviteCode, setApplyInviteCode] = useState('');
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [showTgGuide, setShowTgGuide] = useState(false);
@@ -236,12 +247,37 @@ export function VerifierWorkspace({
                   How to get Telegram ID?
                 </button>
               </div>
-              <Input
-                value={applyTelegramId}
-                onChange={(e) => setApplyTelegramId(e.target.value.replace(/\D/g, ''))}
-                placeholder="e.g. 987654321"
-                className="font-mono"
-              />
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <Input
+                    value={applyTelegramId}
+                    disabled={!editingTelegram && Boolean(savedVerifierTelegramId)}
+                    onChange={(e) => setApplyTelegramId(e.target.value.replace(/\D/g, ''))}
+                    placeholder="e.g. 987654321"
+                    className={`font-mono ${
+                      !editingTelegram && Boolean(savedVerifierTelegramId)
+                        ? 'bg-slate-100 text-slate-600 cursor-not-allowed pr-16'
+                        : ''
+                    }`}
+                  />
+                  {!editingTelegram && Boolean(savedVerifierTelegramId) && (
+                    <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                      <Lock className="h-2.5 w-2.5" />
+                      Saved
+                    </span>
+                  )}
+                </div>
+                {Boolean(savedVerifierTelegramId) && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingTelegram((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-900/20 bg-white px-2.5 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-50 shrink-0"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>{editingTelegram ? 'Lock' : 'Edit'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

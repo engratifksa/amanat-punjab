@@ -14,6 +14,9 @@ import {
   Building2,
   Share2,
   Sparkles,
+  Loader2,
+  Pencil,
+  Lock,
 } from 'lucide-react';
 import type {
   Donation,
@@ -35,6 +38,7 @@ interface PaymentModalProps {
   language: 'en' | 'ur';
   escrowAccounts?: EscrowAccounts;
   defaultDonorEmail?: string;
+  defaultDonorTelegramId?: string;
   turnstileSiteKey?: string;
   onClose: () => void;
   onShareTarget?: () => void;
@@ -65,6 +69,7 @@ export function PaymentModal({
   language,
   escrowAccounts,
   defaultDonorEmail = '',
+  defaultDonorTelegramId = '',
   turnstileSiteKey = '',
   onClose,
   onShareTarget,
@@ -77,11 +82,13 @@ export function PaymentModal({
   const [amount, setAmount] = useState<string>('25000');
   const [txRef, setTxRef] = useState<string>('');
   const [donorEmail, setDonorEmail] = useState<string>(defaultDonorEmail);
-  const [donorTelegramId, setDonorTelegramId] = useState<string>('');
+  const [donorTelegramId, setDonorTelegramId] = useState<string>(defaultDonorTelegramId);
+  const [editingTelegram, setEditingTelegram] = useState<boolean>(!defaultDonorTelegramId);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitStepIdx, setSubmitStepIdx] = useState(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [honeypot, setHoneypot] = useState('');
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -98,6 +105,26 @@ export function PaymentModal({
   useEffect(() => {
     if (defaultDonorEmail) setDonorEmail(defaultDonorEmail);
   }, [defaultDonorEmail]);
+
+  useEffect(() => {
+    if (defaultDonorTelegramId) {
+      setDonorTelegramId(defaultDonorTelegramId);
+      setEditingTelegram(false);
+    } else {
+      setEditingTelegram(true);
+    }
+  }, [defaultDonorTelegramId]);
+
+  useEffect(() => {
+    if (!submitting) {
+      setSubmitStepIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSubmitStepIdx((prev) => (prev < 3 ? prev + 1 : 3));
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [submitting]);
 
   if (!target) return null;
 
@@ -371,12 +398,40 @@ export function PaymentModal({
                       onChange={(e) => setDonorEmail(e.target.value)}
                       placeholder="Your Email (sent from notifications@amanatpunjab.org)"
                     />
-                    <Input
-                      type="text"
-                      value={donorTelegramId}
-                      onChange={(e) => setDonorTelegramId(e.target.value)}
-                      placeholder="Telegram Chat ID (e.g. 987654321)"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <Input
+                          type="text"
+                          value={donorTelegramId}
+                          disabled={!editingTelegram && Boolean(defaultDonorTelegramId)}
+                          onChange={(e) => setDonorTelegramId(e.target.value.replace(/\D/g, ''))}
+                          placeholder="Telegram Chat ID (e.g. 987654321)"
+                          className={cn(
+                            'font-mono',
+                            !editingTelegram &&
+                              Boolean(defaultDonorTelegramId) &&
+                              'bg-slate-100 text-slate-600 cursor-not-allowed pr-16'
+                          )}
+                        />
+                        {!editingTelegram && Boolean(defaultDonorTelegramId) && (
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                            <Lock className="h-2.5 w-2.5" />
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      {Boolean(defaultDonorTelegramId) && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingTelegram((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-900/20 bg-white px-2.5 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-50 shrink-0"
+                          title={editingTelegram ? 'Keep saved Telegram ID' : 'Edit saved Telegram ID'}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>{editingTelegram ? 'Lock' : 'Edit'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -410,6 +465,45 @@ export function PaymentModal({
                   </div>
                 )}
 
+                {submitting && (
+                  <div className="rounded-2xl border border-emerald-300 bg-emerald-950 p-4 text-white shadow-lg space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      <Loader2 className="h-5 w-5 animate-spin text-gold-300 shrink-0" />
+                      <div>
+                        <p className="text-xs font-extrabold text-gold-200">
+                          Amanat Shield Is Verifying Your Submission — Please Do Not Close
+                        </p>
+                        <p dir="rtl" className="text-[11px] text-emerald-200/90 mt-0.5">
+                          براہِ کرم چند سیکنڈ انتظار کریں، امانت شیلڈ آپ کی رسید کی تصدیق کر رہا ہے...
+                        </p>
+                      </div>
+                    </div>
+                    <div className="space-y-1.5 pl-1">
+                      {[
+                        'Verifying human check & perceptual duplicate shield...',
+                        'Inspecting payment receipt authenticity (Amanat Shield AI/OCR)...',
+                        'Recording escrow pledge & generating QR certificate...',
+                        'Dispatching Primary Inbox email & Telegram alert...',
+                      ].map((label, idx) => (
+                        <div
+                          key={label}
+                          className={cn(
+                            'flex items-center gap-2 text-[11px] transition-opacity',
+                            idx < submitStepIdx
+                              ? 'text-emerald-300 font-bold'
+                              : idx === submitStepIdx
+                              ? 'text-white font-extrabold'
+                              : 'text-emerald-100/40'
+                          )}
+                        >
+                          <span>{idx < submitStepIdx ? '✓' : idx === submitStepIdx ? '⏳' : '○'}</span>
+                          <span>{label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <Button
                   type="submit"
                   variant="gold"
@@ -417,8 +511,12 @@ export function PaymentModal({
                   className="w-full"
                   disabled={submitting || !proofUrl}
                 >
-                  <ShieldCheck className="h-5 w-5" />
-                  <span>{submitting ? 'Inspecting Receipt & Recording...' : t('payment.submit')}</span>
+                  {submitting ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-5 w-5" />
+                  )}
+                  <span>{submitting ? 'Amanat Shield Inspecting Receipt...' : t('payment.submit')}</span>
                 </Button>
               </form>
             </>

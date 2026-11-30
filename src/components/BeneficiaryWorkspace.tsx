@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Gem,
@@ -13,6 +13,8 @@ import {
   Lock,
   UserPlus,
   QrCode,
+  Pencil,
+  Loader2,
 } from 'lucide-react';
 import { BeneficiaryDigitalCard } from './DigitalCards';
 import type {
@@ -105,12 +107,28 @@ export function BeneficiaryWorkspace({
   const [invoicePhoto, setInvoicePhoto] = useState<string | null>(null);
   const [storyEn, setStoryEn] = useState('');
   const [storyUr, setStoryUr] = useState('');
+  const savedProfileTelegramId =
+    (currentUser
+      ? profiles.find(
+          (p) =>
+            p.id === currentUser.profile_id ||
+            (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+        )?.telegram_chat_id ?? ''
+      : '') || '';
   const [recipientEmail, setRecipientEmail] = useState(currentUser?.email ?? '');
-  const [recipientTelegramId, setRecipientTelegramId] = useState('');
+  const [recipientTelegramId, setRecipientTelegramId] = useState(savedProfileTelegramId);
+  const [editingTelegram, setEditingTelegram] = useState(!savedProfileTelegramId);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (savedProfileTelegramId) {
+      setRecipientTelegramId(savedProfileTelegramId);
+      setEditingTelegram(false);
+    }
+  }, [savedProfileTelegramId]);
   const [justCreated, setJustCreated] = useState<{
     code: string;
     priorCount: number;
@@ -524,12 +542,39 @@ export function BeneficiaryWorkspace({
                   onChange={(e) => setRecipientEmail(e.target.value)}
                   placeholder="Private Email for milestone alerts"
                 />
-                <Input
-                  type="text"
-                  value={recipientTelegramId}
-                  onChange={(e) => setRecipientTelegramId(e.target.value)}
-                  placeholder="Private Telegram Chat ID (e.g. 987654321)"
-                />
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Input
+                      type="text"
+                      value={recipientTelegramId}
+                      disabled={!editingTelegram && Boolean(savedProfileTelegramId)}
+                      onChange={(e) => setRecipientTelegramId(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Private Telegram Chat ID (e.g. 987654321)"
+                      className={cn(
+                        'font-mono',
+                        !editingTelegram &&
+                          Boolean(savedProfileTelegramId) &&
+                          'bg-slate-100 text-slate-600 cursor-not-allowed pr-16'
+                      )}
+                    />
+                    {!editingTelegram && Boolean(savedProfileTelegramId) && (
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                        <Lock className="h-2.5 w-2.5" />
+                        Saved
+                      </span>
+                    )}
+                  </div>
+                  {Boolean(savedProfileTelegramId) && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingTelegram((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-900/20 bg-white px-2.5 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-50 shrink-0"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>{editingTelegram ? 'Lock' : 'Edit'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -565,6 +610,20 @@ export function BeneficiaryWorkspace({
             {submitError && (
               <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-bold text-rose-900">
                 {submitError}
+              </div>
+            )}
+
+            {submitting && (
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-950 p-4 text-white flex items-center gap-3 shadow-lg">
+                <Loader2 className="h-5 w-5 animate-spin text-gold-300 shrink-0" />
+                <div>
+                  <p className="text-xs font-extrabold text-gold-200">
+                    Amanat Shield Is Verifying Your Bill &amp; Securing Your Request...
+                  </p>
+                  <p dir="rtl" className="text-[11px] text-emerald-200/90 mt-0.5">
+                    براہِ کرم انتظار کریں، آپ کی درخواست اور بل کی تصدیق ہو رہی ہے...
+                  </p>
+                </div>
               </div>
             )}
 

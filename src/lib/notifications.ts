@@ -127,7 +127,7 @@ export function buildBrandedEmailHtml(args: BuildMilestoneNotificationArgs): str
           </tr>
           <tr>
             <td style="padding:16px 28px;background:#F8FAF9;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;text-align:center;">
-              Sent officially from <strong>${escapeHtml(args.senderEmail)}</strong> · Amanat Direct Welfare PWA, Punjab, Pakistan
+              Sent automatically from <strong>notifications@amanatpunjab.org</strong> · Need help? Contact <strong>${escapeHtml(args.senderEmail)}</strong> · Amanat Direct Welfare, Punjab, Pakistan
             </td>
           </tr>
         </table>

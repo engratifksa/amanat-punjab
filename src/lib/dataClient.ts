@@ -170,7 +170,7 @@ export async function ensureLocalSeeded(): Promise<void> {
             ...existingSettings.social_links,
             email:
               existingSettings.social_links.email === 'trust@amanat.pk'
-                ? 'support.amanat@gmail.com'
+                ? 'support@amanatpunjab.org'
                 : existingSettings.social_links.email,
           },
           email_gateway: existingSettings.email_gateway ?? DEFAULT_APP_SETTINGS.email_gateway,
@@ -196,8 +196,8 @@ export async function ensureLocalSeeded(): Promise<void> {
           district: 'Kasur',
           collected_pkr: 875000,
           target_pkr: 1250000,
-          senderEmail: 'support.amanat@gmail.com',
-          recipient_emails: ['support.amanat@gmail.com'],
+          senderEmail: 'support@amanatpunjab.org',
+          recipient_emails: ['support@amanatpunjab.org'],
           recipient_telegram_ids: [],
         });
         await localDb.notifications.put(welcome);
@@ -621,7 +621,7 @@ export const dataClient = {
         title_en: '75% Major Milestone Reached — Test Broadcast',
         title_ur: '75% اہم ہدف مکمل — آزمائشی اطلاع',
         body_en:
-          'Your 3-channel Amanat notification pipeline (In-App, Gmail support.amanat@gmail.com, and Telegram) is active and ready for major milestone updates.',
+          'Your 3-channel Amanat notification pipeline (In-App, Gmail support@amanatpunjab.org, and Telegram) is active and ready for major milestone updates.',
         body_ur:
           'امانت کا سہ فریقی اطلاعی نظام (ایپ، جی میل اور ٹیلیگرام) فعال ہے اور اہم اہداف کی تکمیل پر خودکار پیغامات بھیجے گا۔',
         vendor_name: 'Al-Madina Home Essentials & Furniture, Kasur',
@@ -1668,8 +1668,8 @@ export const dataClient = {
             campaign_id: (don as Donation).campaign_id,
             title_en: `Contribution Could Not Be Verified (Ref: ${(don as Donation).transaction_ref})`,
             title_ur: `آپ کے عطیے کی تصدیق نہ ہو سکی (ریفرنس: ${(don as Donation).transaction_ref})`,
-            body_en: `We could not verify your transfer reference (${(don as Donation).transaction_ref}) for PKR ${amt.toLocaleString('en-PK')}.${cleanReason ? ` Note: ${cleanReason}` : ''} Please double-check your payment receipt or reply to support.amanat@gmail.com.`,
-            body_ur: `آپ کا ٹرانزیکشن ریفرنس (${(don as Donation).transaction_ref}) تصدیق نہیں ہو سکا۔${cleanReason ? ` وجہ: ${cleanReason}` : ''} براہِ کرم اپنی رسید چیک کریں یا support.amanat@gmail.com پر رابطہ کریں۔`,
+            body_en: `We could not verify your transfer reference (${(don as Donation).transaction_ref}) for PKR ${amt.toLocaleString('en-PK')}.${cleanReason ? ` Note: ${cleanReason}` : ''} Please double-check your payment receipt or reply to support@amanatpunjab.org.`,
+            body_ur: `آپ کا ٹرانزیکشن ریفرنس (${(don as Donation).transaction_ref}) تصدیق نہیں ہو سکا۔${cleanReason ? ` وجہ: ${cleanReason}` : ''} براہِ کرم اپنی رسید چیک کریں یا support@amanatpunjab.org پر رابطہ کریں۔`,
             vendor_name: vendorName,
             district,
           },
@@ -2733,7 +2733,7 @@ export const dataClient = {
     const recoveryEmail =
       settings.email_gateway?.senderEmail?.trim() ||
       settings.social_links.email?.trim() ||
-      'support.amanat@gmail.com';
+      'support@amanatpunjab.org';
     const code = generateSecureOtp();
     const codeHash = await hashAdminPassword(code);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -2785,7 +2785,7 @@ export const dataClient = {
     const cleanCode = code.trim();
     const cleanPass = newPassword.trim();
     if (cleanCode.length !== 6) {
-      throw new Error('Please enter the exact 6-digit recovery code sent to support.amanat@gmail.com.');
+      throw new Error('Please enter the exact 6-digit recovery code sent to support@amanatpunjab.org.');
     }
     if (cleanPass.length < 6) {
       throw new Error('New Master Password must be at least 6 characters.');
@@ -2801,7 +2801,7 @@ export const dataClient = {
 
     const enteredHash = await hashAdminPassword(cleanCode);
     if (enteredHash !== settings.recovery_code_hash) {
-      throw new Error('Invalid 6-digit recovery code. Please check support.amanat@gmail.com.');
+      throw new Error('Invalid 6-digit recovery code. Please check support@amanatpunjab.org.');
     }
 
     const nextPassHash = await hashAdminPassword(cleanPass);
@@ -2835,7 +2835,7 @@ export const dataClient = {
     });
 
     const recoveryEmail =
-      settings.email_gateway?.senderEmail?.trim() || 'support.amanat@gmail.com';
+      settings.email_gateway?.senderEmail?.trim() || 'support@amanatpunjab.org';
     await emitNotification(
       {
         event_type: 'case_submitted',

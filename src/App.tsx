@@ -681,6 +681,15 @@ export default function App() {
         language={language}
         escrowAccounts={settings.escrow_accounts}
         defaultDonorEmail={currentUser?.email ?? ''}
+        defaultDonorTelegramId={
+          currentUser
+            ? profiles.find(
+                (p) =>
+                  p.id === currentUser.profile_id ||
+                  (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+              )?.telegram_chat_id ?? ''
+            : ''
+        }
         turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
         onClose={() => setDonationTarget(null)}
         onShareTarget={

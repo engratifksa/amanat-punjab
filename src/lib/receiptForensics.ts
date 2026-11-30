@@ -1,9 +1,10 @@
-// Amanat Shield — Phase 1 Client-Side Receipt Forensics + Hybrid AI Vision Gate ($0/month)
-// 1. Computes a 64-bit Perceptual Image Hash (dHash) via HTML5 Canvas to catch cropped / resized /
-//    re-screenshotted duplicate receipts even when exact SHA-256 differs.
-// 2. Validates minimum resolution & non-blank visual entropy (blocks solid colors / tiny icons).
-// 3. Calls Supabase Edge Function `verify-receipt` (Gemini 2.5 Flash Vision when configured),
-//    falling back gracefully to local document-structure heuristics when GEMINI_API_KEY is unset.
+// Amanat Shield — Hybrid Receipt & Invoice Forensics Engine ($0/month)
+// 1. 64-bit Perceptual Image Hash (dHash) via Canvas catches cropped/resized/re-screenshotted duplicates.
+// 2. Server-side Gemini Vision AI (`verify-receipt` Edge Function) inspects Pakistani transfer slips.
+// 3. Real In-Browser OCR Fallback (lazy-loaded `tesseract.js`) reads actual screenshot text whenever
+//    Gemini Vision is momentarily busy — strictly blocking non-receipt bank screens ("Account Selection",
+//    "Add New Account", "Borrow Money", "Available Balance") and cross-checking declared PKR & Tx Ref!
+// 4. NEVER fakes "High Trust" if neither Vision AI nor OCR verified real transaction details.
 
 export type ReceiptVerdict = 'high_trust' | 'needs_review' | 'quarantined' | 'blocked';
 
@@ -13,10 +14,58 @@ export interface ReceiptForensicResult {
   verdict: ReceiptVerdict;
   summary: string;
   blocked_reason?: string;
-  mode: 'ai_vision' | 'local_forensic';
+  mode: 'ai_vision' | 'local_ocr' | 'local_forensic';
 }
 
 const SUPABASE_FUNCTIONS_BASE = 'https://lizwbjvngqdqntqhnude.supabase.co/functions/v1';
+
+const NON_RECEIPT_BANK_SCREEN_PHRASES = [
+  'account selection',
+  'add new account',
+  'borrow money',
+  'search or ask',
+  'digital account number',
+  'upgrade your account',
+  'my account',
+  'available balance',
+  'mini statement',
+  'home screen',
+];
+
+const COMPLETED_TRANSFER_KEYWORDS = [
+  'successful',
+  'successfully',
+  'money sent',
+  'amount sent',
+  'transferred',
+  'transfer receipt',
+  'transaction receipt',
+  'payment successful',
+  'fund transfer',
+  'transaction id',
+  'trx id',
+  'tid',
+  'rrn',
+  'stan',
+  'raast',
+  'ibft',
+  'paid to',
+  'sent to',
+  'beneficiary',
+  'receiver',
+  'credited',
+];
+
+const FAILED_TRANSFER_KEYWORDS = [
+  'transaction failed',
+  'payment failed',
+  'transfer failed',
+  'declined',
+  'unsuccessful',
+  'cancelled',
+  'canceled',
+  'insufficient balance',
+];
 
 /** Compute 64-bit difference hash (dHash, 16 hex chars) + image dimensions + contrast variance */
 export async function analyzeReceiptImageLocally(imageDataUrl: string): Promise<{
@@ -36,7 +85,6 @@ export async function analyzeReceiptImageLocally(imageDataUrl: string): Promise<
         const width = img.naturalWidth || img.width;
         const height = img.naturalHeight || img.height;
 
-        // 1. 9x8 grayscale canvas for 64-bit dHash
         const canvas = document.createElement('canvas');
         canvas.width = 9;
         canvas.height = 8;
@@ -53,7 +101,6 @@ export async function analyzeReceiptImageLocally(imageDataUrl: string): Promise<
           grays.push(0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]);
         }
 
-        // Standard deviation to catch completely blank/solid color fake images
         const mean = grays.reduce((a, b) => a + b, 0) / grays.length;
         const variance =
           grays.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / grays.length;
@@ -68,7 +115,6 @@ export async function analyzeReceiptImageLocally(imageDataUrl: string): Promise<
           }
         }
 
-        // Convert 64-bit binary string into 16-char hex string
         let hex = '';
         for (let i = 0; i < 64; i += 4) {
           hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
@@ -98,7 +144,21 @@ export function dhashHammingDistance(a?: string | null, b?: string | null): numb
   return dist;
 }
 
-/** Run full Hybrid Receipt Inspection (Local Forensics + Server Gemini Vision AI when available) */
+/** Lazy-loaded in-browser Tesseract.js OCR with strict 14s timeout */
+async function extractTextViaLocalOcr(imageDataUrl: string): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const Tesseract = await import('tesseract.js');
+    const ocrPromise = Tesseract.recognize(imageDataUrl, 'eng').then((r) => r?.data?.text ?? '');
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 14000));
+    const text = await Promise.race([ocrPromise, timeoutPromise]);
+    return typeof text === 'string' && text.trim().length > 0 ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run full Hybrid Receipt Inspection (Local Pre-Checks -> Gemini Vision AI -> Real Local OCR) */
 export async function inspectPaymentReceipt(params: {
   imageDataUrl: string;
   declaredAmountPkr: number;
@@ -109,7 +169,6 @@ export async function inspectPaymentReceipt(params: {
 }): Promise<ReceiptForensicResult> {
   const local = await analyzeReceiptImageLocally(params.imageDataUrl);
 
-  // Instant local hard-block for blank/solid-color or tiny icon uploads
   if (local.width > 0 && (local.width < 160 || local.height < 160)) {
     return {
       dhash: local.dhash,
@@ -134,7 +193,7 @@ export async function inspectPaymentReceipt(params: {
     };
   }
 
-  // Try server-side Gemini 2.5 Flash Vision Edge Function
+  // 1. Try server-side Gemini Vision AI Edge Function
   try {
     const res = await fetch(`${SUPABASE_FUNCTIONS_BASE}/verify-receipt`, {
       method: 'POST',
@@ -166,40 +225,107 @@ export async function inspectPaymentReceipt(params: {
       }
     }
   } catch {
-    // Gracefully fall back to local forensics
+    // Proceed to real local OCR fallback
   }
 
-  // Local Forensic Fallback Scoring (when GEMINI_API_KEY is not configured yet)
-  let score = 68;
-  const notes: string[] = [];
-  const normRef = params.declaredTxRef.replace(/[^a-z0-9]/gi, '');
-  if (normRef.length >= 8) {
-    score += 12;
-    notes.push('Valid Tx Ref structure');
-  } else if (normRef.length < 5) {
-    score -= 22;
-    notes.push('Unusually short Tx Ref');
+  // 2. Real In-Browser OCR Fallback (reads actual text on the screenshot at $0!)
+  const ocrText = await extractTextViaLocalOcr(params.imageDataUrl);
+  if (ocrText) {
+    const lower = ocrText.toLowerCase();
+    const compact = lower.replace(/[^a-z0-9]/g, '');
+
+    const hitNonReceiptScreen = NON_RECEIPT_BANK_SCREEN_PHRASES.filter((p) => lower.includes(p));
+    const hitTransferWords = COMPLETED_TRANSFER_KEYWORDS.filter((k) => lower.includes(k));
+    const hitFailedWords = FAILED_TRANSFER_KEYWORDS.filter((k) => lower.includes(k));
+
+    // Hard block failed/declined slips
+    if (hitFailedWords.length > 0) {
+      return {
+        dhash: local.dhash,
+        trust_score: 5,
+        verdict: 'blocked',
+        summary: `OCR detected failed/declined transaction (${hitFailedWords[0]}).`,
+        blocked_reason:
+          'This screenshot shows a FAILED or DECLINED transaction. Please upload a completed/successful payment receipt. | یہ رسید ناکام ٹرانزیکشن دکھا رہی ہے، براہِ کرم کامیاب ادائیگی کی رسید اپ لوڈ کریں۔',
+        mode: 'local_ocr',
+      };
+    }
+
+    // Hard block bank home screens / Account Selection / IBAN info pages / Balance screens!
+    if (hitNonReceiptScreen.length > 0 && hitTransferWords.length === 0) {
+      return {
+        dhash: local.dhash,
+        trust_score: 8,
+        verdict: 'blocked',
+        summary: `OCR detected non-receipt bank screen (${hitNonReceiptScreen.join(', ')}).`,
+        blocked_reason:
+          'This looks like a bank app home, balance, or Account/IBAN info screen — NOT a completed transfer receipt. Please upload your official payment confirmation receipt showing Transaction ID and Amount Paid. | یہ اکاؤنٹ یا بیلنس اسکرین ہے، مکمل ادائیگی کی رسید نہیں۔ براہِ کرم کامیاب ٹرانزیکشن کی رسید اپ لوڈ کریں۔',
+        mode: 'local_ocr',
+      };
+    }
+
+    // Hard block random non-receipt images (selfies, memes, unrelated docs with 0 transfer signals)
+    if (hitTransferWords.length === 0) {
+      return {
+        dhash: local.dhash,
+        trust_score: 12,
+        verdict: 'blocked',
+        summary: 'OCR found no completed bank/Raast/wallet transfer confirmation text.',
+        blocked_reason:
+          'Amanat Shield could not detect a completed bank, Raast, JazzCash, or EasyPaisa payment receipt in this image. Please upload a clear screenshot of your transfer confirmation receipt. | اس تصویر میں ادائیگی کی تصدیقی رسید کا کوئی ثبوت نہیں ملا۔ براہِ کرم اصل ٹرانزیکشن رسید اپ لوڈ کریں۔',
+        mode: 'local_ocr',
+      };
+    }
+
+    // Genuine transfer keywords found — now cross-check Amount & Transaction Ref!
+    const amtStr = String(Math.round(params.declaredAmountPkr));
+    const amtComma = Math.round(params.declaredAmountPkr).toLocaleString('en-US');
+    const amountFound =
+      lower.includes(amtStr) ||
+      lower.includes(amtComma) ||
+      compact.includes(amtStr);
+
+    const refDigits = params.declaredTxRef.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const refDigitsOnly = params.declaredTxRef.replace(/\D/g, '');
+    const refFound =
+      (refDigits.length >= 5 && compact.includes(refDigits)) ||
+      (refDigitsOnly.length >= 5 && compact.includes(refDigitsOnly));
+
+    let score = 45;
+    const notes: string[] = [`OCR matched ${hitTransferWords.slice(0, 2).join(', ')}`];
+    if (amountFound) {
+      score += 25;
+      notes.push(`PKR ${amtComma} verified`);
+    } else {
+      notes.push(`PKR ${amtComma} not detected`);
+    }
+    if (refFound) {
+      score += 20;
+      notes.push('Tx Ref matched');
+    } else {
+      notes.push('Tx Ref not detected');
+    }
+    if (hitTransferWords.length >= 3) score += 5;
+
+    score = Math.max(0, Math.min(95, score));
+    const verdict: ReceiptVerdict =
+      score >= 80 ? 'high_trust' : score >= 55 ? 'needs_review' : 'quarantined';
+
+    return {
+      dhash: local.dhash,
+      trust_score: score,
+      verdict,
+      summary: `OCR Shield (${score}%): ${notes.join(' · ')}`,
+      mode: 'local_ocr',
+    };
   }
 
-  if (local.height >= local.width) {
-    score += 8;
-    notes.push('Mobile receipt aspect ratio');
-  }
-
-  if (local.stdDev >= 18) {
-    score += 4;
-    notes.push('Clear document contrast');
-  }
-
-  score = Math.max(0, Math.min(100, score));
-  const verdict: ReceiptVerdict =
-    score >= 80 ? 'high_trust' : score >= 50 ? 'needs_review' : 'quarantined';
-
+  // 3. Conservative Fallback: NEVER fake High Trust if neither AI Vision nor OCR read the receipt!
   return {
     dhash: local.dhash,
-    trust_score: score,
-    verdict,
-    summary: `Forensic Check (${score}%): ${notes.join(' · ') || 'Awaiting Admin bank verification'}`,
+    trust_score: 45,
+    verdict: 'quarantined',
+    summary: 'Manual Check Required (45%): AI/OCR could not read image text — verify on bank statement',
     mode: 'local_forensic',
   };
 }
@@ -279,9 +405,9 @@ export async function inspectBeneficiaryInvoice(params: {
   }
 
   return {
-    trust_score: 76,
+    trust_score: 60,
     verdict: 'needs_review',
-    summary: 'Document contrast & dimensions verified locally (awaiting Field Verifier inspection)',
+    summary: 'Document dimensions verified locally (awaiting Field Verifier inspection)',
   };
 }
 
