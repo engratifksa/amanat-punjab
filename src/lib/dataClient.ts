@@ -1698,6 +1698,71 @@ export const dataClient = {
     await this.updateCaseStatus(caseId, 'approved');
   },
 
+  async updateCaseDetails(
+    caseId: string,
+    patch: {
+      target_amount_pkr?: number;
+      vendor_name?: string;
+      anonymized_story_en?: string;
+    }
+  ): Promise<void> {
+    await ensureLocalSeeded();
+    const cleanPatch: Partial<WelfareCase> = {};
+    if (typeof patch.target_amount_pkr === 'number' && patch.target_amount_pkr > 0) {
+      cleanPatch.target_amount_pkr = Math.round(patch.target_amount_pkr);
+    }
+    if (typeof patch.vendor_name === 'string' && patch.vendor_name.trim()) {
+      cleanPatch.vendor_name = patch.vendor_name.trim();
+    }
+    if (typeof patch.anonymized_story_en === 'string' && patch.anonymized_story_en.trim()) {
+      cleanPatch.anonymized_story_en = patch.anonymized_story_en.trim();
+    }
+    if (Object.keys(cleanPatch).length === 0) return;
+
+    if (supabase) {
+      const { error } = await supabase.from('cases').update(cleanPatch).eq('id', caseId);
+      if (error) throw error;
+    }
+    await localDb.cases.update(caseId, cleanPatch);
+  },
+
+  async updateDonationAmount(donationId: string, newAmountPkr: number): Promise<void> {
+    await ensureLocalSeeded();
+    const cleanAmount = Math.max(1, Math.round(newAmountPkr));
+    let caseId: string | null = null;
+    let campaignId: string | null = null;
+
+    if (supabase) {
+      const { data: don } = await supabase
+        .from('donations')
+        .select('case_id, campaign_id')
+        .eq('id', donationId)
+        .maybeSingle();
+      const rec = don as { case_id?: string | null; campaign_id?: string | null } | null;
+      caseId = rec?.case_id ?? null;
+      campaignId = rec?.campaign_id ?? null;
+
+      const { error } = await supabase
+        .from('donations')
+        .update({ amount_pkr: cleanAmount })
+        .eq('id', donationId);
+      if (error) throw error;
+
+      if (campaignId) await recalculateCampaignTotals(campaignId);
+      if (caseId) await recalculateCaseTotals(caseId);
+    } else {
+      const localDon = await localDb.donations.get(donationId);
+      caseId = localDon?.case_id ?? null;
+      campaignId = localDon?.campaign_id ?? null;
+    }
+
+    await localDb.donations.update(donationId, { amount_pkr: cleanAmount });
+    if (!supabase) {
+      if (campaignId) await recalculateCampaignTotals(campaignId);
+      if (caseId) await recalculateCaseTotals(caseId);
+    }
+  },
+
   async updateCaseStatus(
     caseId: string,
     status: WelfareCase['status'],

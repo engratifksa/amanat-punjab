@@ -30,6 +30,8 @@ import {
   RefreshCw,
   Video,
   FileSpreadsheet,
+  Eye,
+  ExternalLink,
 } from 'lucide-react';
 import { VolunteerPostModal } from './VolunteerPostModal';
 import { TelegramGuideModal } from './TelegramGuideModal';
@@ -122,7 +124,16 @@ interface AdminWorkspaceProps {
     rejectionReason?: string,
     partialApprovedBy?: string | null
   ) => Promise<void>;
+  onUpdateDonationAmount: (donationId: string, newAmountPkr: number) => Promise<void>;
   onApproveCase: (caseId: string) => Promise<void>;
+  onUpdateCaseDetails: (
+    caseId: string,
+    patch: {
+      target_amount_pkr?: number;
+      vendor_name?: string;
+      anonymized_story_en?: string;
+    }
+  ) => Promise<void>;
   onUpdateCaseStatus: (
     caseId: string,
     status: CaseStatus,
@@ -197,7 +208,9 @@ export function AdminWorkspace({
   onUpdateCaseVideo,
   onConfirmDonation,
   onUpdateDonationStatus,
+  onUpdateDonationAmount,
   onApproveCase,
+  onUpdateCaseDetails,
   onUpdateCaseStatus,
   onCreateOfficer,
   onUpdateOfficer,
@@ -248,6 +261,11 @@ export function AdminWorkspace({
   const [donationFilter, setDonationFilter] = useState<'all' | 'quarantined' | DonationStatus>('all');
   const [showBankReconcile, setShowBankReconcile] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    title: string;
+    subtitle?: string;
+    url: string;
+  } | null>(null);
   const [videoEditorTarget, setVideoEditorTarget] = useState<{
     type: 'campaign' | 'case';
     id: string;
@@ -978,6 +996,39 @@ export function AdminWorkspace({
                           {t('admin.uploadPaidReceipt')}
                         </Button>
                       )}
+                    {camp.vendor_invoice_url && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setPreviewAttachment({
+                            title: `Vendor Quotation — ${camp.campaign_code}`,
+                            subtitle: `${camp.vendor_name} · Target ${formatPKR(camp.target_amount_pkr)}`,
+                            url: camp.vendor_invoice_url,
+                          })
+                        }
+                      >
+                        <Eye className="h-3.5 w-3.5 text-emerald-700" />
+                        Quotation
+                      </Button>
+                    )}
+                    {camp.disbursement_receipt_url && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="border-emerald-300 text-emerald-900"
+                        onClick={() =>
+                          setPreviewAttachment({
+                            title: `Paid Vendor Receipt — ${camp.campaign_code}`,
+                            subtitle: `${camp.vendor_name} · Collected ${formatPKR(camp.collected_amount_pkr)}`,
+                            url: camp.disbursement_receipt_url!,
+                          })
+                        }
+                      >
+                        <Receipt className="h-3.5 w-3.5 text-emerald-700" />
+                        Paid Slip
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -1182,6 +1233,60 @@ export function AdminWorkspace({
                             Reason: {d.rejection_reason}
                           </p>
                         )}
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                          {d.payment_proof_url ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewAttachment({
+                                  title: `Donor Payment Receipt — ${d.transaction_ref}`,
+                                  subtitle: `Declared: ${formatPKR(d.amount_pkr)} · ${d.payment_channel.toUpperCase()} · ${getDonationTargetLabel(d)}`,
+                                  url: d.payment_proof_url!,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-extrabold text-sky-900 hover:bg-sky-100"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              View Receipt
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              No Receipt Attached
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const raw = window.prompt(
+                                `Correct received amount (PKR) for Ref ${d.transaction_ref} (currently ${formatPKR(d.amount_pkr)}):`,
+                                String(d.amount_pkr)
+                              );
+                              if (raw === null) return;
+                              const parsed = Number(raw.replace(/[^0-9.]/g, ''));
+                              if (!Number.isFinite(parsed) || parsed < 1) {
+                                window.alert('Please enter a valid amount (minimum PKR 1).');
+                                return;
+                              }
+                              const rounded = Math.round(parsed);
+                              if (rounded === d.amount_pkr) return;
+                              await onUpdateDonationAmount(d.id, rounded);
+                              await onLogAudit({
+                                actor_name: adminSession.actorName,
+                                actor_role: actorRole,
+                                action: 'DONATION_AMOUNT_CORRECTED',
+                                target_code: d.transaction_ref,
+                                details: `Adjusted from ${formatPKR(d.amount_pkr)} to ${formatPKR(rounded)} based on verified receipt`,
+                              });
+                              setNotice(
+                                `Updated Ref ${d.transaction_ref} from ${formatPKR(d.amount_pkr)} to ${formatPKR(rounded)} — ledger & progress totals recalculated!`
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-950 hover:bg-amber-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit Amount
+                          </button>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1391,6 +1496,56 @@ export function AdminWorkspace({
                       <p className="text-slate-700">{c.anonymized_story_en}</p>
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {c.vendor_invoice_url && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
+                            onClick={() =>
+                              setPreviewAttachment({
+                                title: `Beneficiary Quotation / Bill — ${c.case_code}`,
+                                subtitle: `${c.vendor_name} · Requested ${formatPKR(c.target_amount_pkr)}`,
+                                url: c.vendor_invoice_url,
+                              })
+                            }
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            View Quotation
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            const rawAmt = window.prompt(
+                              `Adjust Target Amount (PKR) for ${c.case_code} (currently ${formatPKR(c.target_amount_pkr)}):`,
+                              String(c.target_amount_pkr)
+                            );
+                            if (rawAmt === null) return;
+                            const nextAmt = Math.round(Number(rawAmt.replace(/[^0-9.]/g, '')));
+                            if (!Number.isFinite(nextAmt) || nextAmt < 1) return;
+                            const nextVendor = window.prompt(
+                              `Confirm or edit Named Vendor for ${c.case_code}:`,
+                              c.vendor_name
+                            );
+                            if (nextVendor === null) return;
+                            await onUpdateCaseDetails(c.id, {
+                              target_amount_pkr: nextAmt,
+                              vendor_name: nextVendor.trim() || c.vendor_name,
+                            });
+                            await onLogAudit({
+                              actor_name: adminSession.actorName,
+                              actor_role: actorRole,
+                              action: 'CASE_DETAILS_CORRECTED',
+                              target_code: c.case_code,
+                              details: `Target: ${formatPKR(c.target_amount_pkr)} -> ${formatPKR(nextAmt)} · Vendor: ${nextVendor.trim() || c.vendor_name}`,
+                            });
+                            setNotice(`Updated ${c.case_code} target & vendor details.`);
+                          }}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit Target/Vendor
+                        </Button>
                         {localMatches.length > 0 ? (
                           localMatches.map((v) => (
                             <Button
@@ -1604,15 +1759,37 @@ export function AdminWorkspace({
                                   Monthly Income:{' '}
                                   <strong>{formatPKR(latestVer.monthly_income_pkr)}</strong>
                                 </span>
-                                {latestVer.evidence_urls?.length > 0 && (
-                                  <a
-                                    href={latestVer.evidence_urls[0]}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-bold text-emerald-800 underline"
+                                {c.vendor_invoice_url && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewAttachment({
+                                        title: `Beneficiary Quotation — ${c.case_code}`,
+                                        subtitle: `${c.vendor_name} · Target ${formatPKR(c.target_amount_pkr)}`,
+                                        url: c.vendor_invoice_url,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 font-bold text-sky-800 underline hover:text-sky-950"
                                   >
-                                    View Evidence Photo ({latestVer.evidence_urls.length})
-                                  </a>
+                                    <Eye className="h-3 w-3" />
+                                    View Quotation
+                                  </button>
+                                )}
+                                {latestVer.evidence_urls?.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewAttachment({
+                                        title: `Field Verifier Evidence — ${c.case_code}`,
+                                        subtitle: `Inspected by ${verifierObj?.full_name || 'Field Verifier'} · ${new Date(latestVer.verified_at).toLocaleString('en-GB')}`,
+                                        url: latestVer.evidence_urls[0],
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 font-bold text-emerald-800 underline hover:text-emerald-950"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    View Field Evidence ({latestVer.evidence_urls.length})
+                                  </button>
                                 )}
                               </div>
                             </div>
@@ -1730,11 +1907,27 @@ export function AdminWorkspace({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {v.photo_url ? (
-                      <img
-                        src={v.photo_url}
-                        alt={v.full_name}
-                        className="h-11 w-11 rounded-xl object-cover border border-emerald-300 shrink-0"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewAttachment({
+                            title: `Field Verifier Portrait — ${v.full_name}`,
+                            subtitle: `${v.district} · ${v.tehsil}${v.email ? ` · ${v.email}` : ''}`,
+                            url: v.photo_url!,
+                          })
+                        }
+                        title="Click to inspect verifier portrait full-size"
+                        className="group relative h-11 w-11 rounded-xl overflow-hidden border border-emerald-300 shrink-0 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      >
+                        <img
+                          src={v.photo_url}
+                          alt={v.full_name}
+                          className="h-full w-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        <span className="absolute inset-0 bg-emerald-950/0 group-hover:bg-emerald-950/35 flex items-center justify-center transition-colors">
+                          <Eye className="h-3.5 w-3.5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </span>
+                      </button>
                     ) : (
                       <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-900/10 text-emerald-900 font-extrabold text-xs shrink-0">
                         {v.full_name
@@ -1887,6 +2080,62 @@ export function AdminWorkspace({
                           <p className="truncate text-slate-600 mt-0.5">
                             {c.district} · {c.vendor_name} ({formatPKR(c.target_amount_pkr)})
                           </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {c.vendor_invoice_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewAttachment({
+                                    title: `Beneficiary Quotation — ${c.case_code}`,
+                                    subtitle: `${c.vendor_name} · ${formatPKR(c.target_amount_pkr)}`,
+                                    url: c.vendor_invoice_url,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900 hover:bg-sky-100"
+                              >
+                                <Eye className="h-3 w-3" />
+                                Quotation
+                              </button>
+                            )}
+                            {c.disbursement_receipt_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewAttachment({
+                                    title: `Paid Vendor Receipt — ${c.case_code}`,
+                                    subtitle: `${c.vendor_name} · ${formatPKR(c.raised_amount_pkr || c.target_amount_pkr)}`,
+                                    url: c.disbursement_receipt_url!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900 hover:bg-emerald-100"
+                              >
+                                <Receipt className="h-3 w-3" />
+                                Paid Slip
+                              </button>
+                            )}
+                            {(() => {
+                              const verWithPhoto = verifications.find(
+                                (v) => v.case_id === c.id && v.evidence_urls?.length > 0
+                              );
+                              if (!verWithPhoto) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewAttachment({
+                                      title: `Field Verifier Evidence — ${c.case_code}`,
+                                      subtitle: verWithPhoto.visit_notes,
+                                      url: verWithPhoto.evidence_urls[0],
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-950 hover:bg-amber-100"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  Field Evidence
+                                </button>
+                              );
+                            })()}
+                          </div>
                         </div>
                       </div>
 
@@ -3181,6 +3430,73 @@ export function AdminWorkspace({
           });
         }}
       />
+
+      {/* Universal Admin Attachment Lightbox Viewer (Receipts, Quotations, Evidence & Verifier Portraits) */}
+      {previewAttachment && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewAttachment(null)}
+        >
+          <div
+            className="relative w-full max-w-3xl max-h-[92vh] flex flex-col rounded-3xl bg-white shadow-2xl border border-emerald-900/15 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 bg-emerald-950 px-5 py-4 text-white">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold truncate">
+                  {previewAttachment.title}
+                </h3>
+                {previewAttachment.subtitle && (
+                  <p className="text-[11px] text-emerald-200/90 mt-0.5 line-clamp-2">
+                    {previewAttachment.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAttachment(null)}
+                aria-label="Close attachment preview"
+                className="rounded-xl bg-white/10 p-2 text-white hover:bg-white/20 shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[260px]">
+              <img
+                src={previewAttachment.url}
+                alt={previewAttachment.title}
+                className="max-h-[70vh] w-auto max-w-full rounded-xl shadow-md border border-slate-200 bg-white object-contain"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-5 py-3.5 border-t border-slate-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={previewAttachment.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open Full Size
+                </a>
+                <a
+                  href={previewAttachment.url}
+                  download={`${previewAttachment.title.replace(/[^a-z0-9-_]+/gi, '_')}.jpg`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download
+                </a>
+              </div>
+              <Button variant="primary" size="sm" onClick={() => setPreviewAttachment(null)}>
+                Close Preview
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

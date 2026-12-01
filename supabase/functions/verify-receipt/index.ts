@@ -14,10 +14,10 @@ const corsHeaders = {
 };
 
 interface VerifyReceiptRequest {
-  documentType?: 'donor_receipt' | 'beneficiary_invoice';
+  documentType?: 'donor_receipt' | 'beneficiary_invoice' | 'verifier_portrait';
   imageDataUrl: string;
-  declaredAmountPkr: number;
-  declaredTxRef: string;
+  declaredAmountPkr?: number;
+  declaredTxRef?: string;
   expectedIban?: string;
   expectedAccountTitle?: string;
   expectedChannel?: string;
@@ -70,6 +70,8 @@ Deno.serve(async (req: Request) => {
     const base64Data = match[2];
 
     const isBeneficiaryInvoice = body.documentType === 'beneficiary_invoice';
+    const isVerifierPortrait = body.documentType === 'verifier_portrait';
+    const declaredAmount = Number(body.declaredAmountPkr ?? 0);
     const officialAccountsText =
       Array.isArray(body.allExpectedAccounts) && body.allExpectedAccounts.length > 0
         ? body.allExpectedAccounts
@@ -77,10 +79,31 @@ Deno.serve(async (req: Request) => {
             .join(' | ')
         : `${body.expectedAccountTitle || 'Amanat'} (${body.expectedIban || 'Amanat Escrow'})`;
 
-    const prompt = isBeneficiaryInvoice
+    const prompt = isVerifierPortrait
+      ? `You are a strict identity portrait validator for Amanat Direct Welfare Escrow Field Verifier ID cards.
+Inspect the attached image and decide whether it is a clear, real human portrait / headshot photograph suitable for an official volunteer ID badge.
+
+STRICT RULES:
+- "is_payment_receipt": set TRUE ONLY if the image clearly shows a real human person's face/headshot (passport-style or clear selfie).
+- MUST set FALSE for QR codes, barcodes, logos, cartoons, illustrations, anime, animals, landscapes, blank images, bank receipts, CNIC cards, documents, memes, or blurry/obscured non-face photos.
+
+Return ONLY valid JSON with these exact keys:
+{
+  "is_payment_receipt": boolean,
+  "transaction_status": "successful",
+  "extracted_amount_pkr": null,
+  "extracted_tx_ref": null,
+  "extracted_receiver": null,
+  "extracted_date": null,
+  "amount_matches": true,
+  "receiver_mismatch": false,
+  "tamper_signals": string[],
+  "short_summary": string
+}`
+      : isBeneficiaryInvoice
       ? `You are a Pakistani welfare case document inspector for Amanat Direct Welfare Escrow.
 Inspect the attached image and compare it against the applicant's declared request:
-- Requested Amount: PKR ${body.declaredAmountPkr}
+- Requested Amount: PKR ${declaredAmount}
 - Case Category: ${body.caseCategory || 'welfare'}
 - Named Vendor / Hospital / Institution: ${body.vendorName || 'not provided'}
 
@@ -99,7 +122,7 @@ Return ONLY valid JSON with these exact keys:
 }`
       : `You are a strict Pakistani banking & digital wallet payment receipt fraud inspector for Amanat Direct Welfare Escrow.
 Inspect the attached image carefully and compare it against the donor's declared details:
-- Declared Amount: PKR ${body.declaredAmountPkr}
+- Declared Amount: PKR ${declaredAmount}
 - Declared Transaction Ref: ${body.declaredTxRef || 'not provided'}
 - Official Amanat Escrow Receiver Accounts (transfer to ANY of these is valid): ${officialAccountsText}
 - Selected Payment Channel: ${body.expectedChannel || 'Bank/Raast/Wallet'}
@@ -107,7 +130,7 @@ Inspect the attached image carefully and compare it against the donor's declared
 CRITICAL RULES:
 1. "is_payment_receipt": true ONLY for a completed bank/Raast/IBFT/JazzCash/EasyPaisa/SadaPay/NayaPay/Alfa/Meezan transfer receipt. MUST be false for bank app home screens, "Account Selection", "Add New Account", IBAN info cards, balance screens, selfies, or unrelated photos.
 2. "extracted_amount_pkr": extract the exact numeric transfer amount in PKR (e.g. 100 for "PKR 100" or "Rs. 100.00"). Do NOT confuse account balance or fee with transfer amount.
-3. "amount_matches": true ONLY if extracted_amount_pkr equals ${body.declaredAmountPkr} (within +/- 1 PKR).
+3. "amount_matches": true ONLY if extracted_amount_pkr equals ${declaredAmount} (within +/- 1 PKR).
 4. "receiver_mismatch": set false if the receiver ("To" / "transferred to") matches ANY of the official Amanat escrow accounts above — ALLOWING masked account digits (e.g. "*******9003" matching "0305-6299003", or "***********7277" matching "PK91MEZN0098430105967277") and minor Pakistani phonetic spelling variations (e.g. "KASHIF RAFEEQ" matching "Kashif Rafique"). Set true ONLY if the money was clearly sent to an unrelated person/account.
 
 Return ONLY valid JSON with these exact keys:
@@ -125,8 +148,9 @@ Return ONLY valid JSON with these exact keys:
 }`;
 
     const MODELS = [
-      'gemini-2.5-flash-lite',
-      'gemini-3.8-flash',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-2.0-flash-lite',
     ];
     let aiRes: Response | null = null;
     let usedModel = '';
@@ -196,7 +220,7 @@ Return ONLY valid JSON with these exact keys:
     const txStatus = parsed.transaction_status ?? 'unknown';
     const tampers = Array.isArray(parsed.tamper_signals) ? parsed.tamper_signals : [];
 
-    // Hard block non-receipts & failed/cancelled screens immediately
+    // Hard block non-receipts / non-headshots & failed/cancelled screens immediately
     if (!isReceipt) {
       return new Response(
         JSON.stringify({
@@ -206,11 +230,32 @@ Return ONLY valid JSON with these exact keys:
           transaction_status: txStatus,
           trust_score: 5,
           verdict: 'blocked',
-          reason_en:
-            'This image does not look like a valid bank, Raast, JazzCash, or EasyPaisa payment receipt. Please upload your official transfer screenshot.',
-          reason_ur:
-            'یہ تصویر کسی بینک، راست، جاز کیش یا ایزی پیسہ کی ادائیگی کی رسید نہیں لگتی۔ براہِ کرم اصل ٹرانزیکشن اسکرین شاٹ اپ لوڈ کریں۔',
-          short_summary: parsed.short_summary || 'Not a payment receipt.',
+          reason_en: isVerifierPortrait
+            ? 'Please upload a clear portrait headshot of your real face. QR codes, logos, documents, or non-portrait images cannot be used on Official Verifier ID Cards.'
+            : isBeneficiaryInvoice
+            ? 'This image does not look like a valid hospital bill, prescription, fee challan, or vendor quotation. Please upload a clear photo of the document.'
+            : 'This image does not look like a valid bank, Raast, JazzCash, or EasyPaisa payment receipt. Please upload your official transfer screenshot.',
+          reason_ur: isVerifierPortrait
+            ? 'براہِ کرم اپنے چہرے کی واضح پورٹریٹ تصویر اپ لوڈ کریں۔ کیو آر کوڈ، لوگو یا دیگر تصاویر فیلڈ ویریفائر کارڈ کے لیے قابلِ قبول نہیں ہیں۔'
+            : isBeneficiaryInvoice
+            ? 'یہ تصویر اسپتال کے بل یا وینڈر کوٹیشن کی نہیں لگتی۔ براہِ کرم درست دستاویز اپ لوڈ کریں۔'
+            : 'یہ تصویر کسی بینک، راست، جاز کیش یا ایزی پیسہ کی ادائیگی کی رسید نہیں لگتی۔ براہِ کرم اصل ٹرانزیکشن اسکرین شاٹ اپ لوڈ کریں۔',
+          short_summary: parsed.short_summary || (isVerifierPortrait ? 'Not a human portrait headshot.' : 'Not a payment receipt.'),
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (isVerifierPortrait) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: true,
+          transaction_status: 'successful',
+          trust_score: 95,
+          verdict: 'high_trust',
+          short_summary: parsed.short_summary || 'Verified clear human portrait headshot.',
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -240,10 +285,10 @@ Return ONLY valid JSON with these exact keys:
       !isBeneficiaryInvoice &&
       typeof parsed.extracted_amount_pkr === 'number' &&
       parsed.extracted_amount_pkr > 0 &&
-      Math.abs(parsed.extracted_amount_pkr - body.declaredAmountPkr) > 1
+      Math.abs(parsed.extracted_amount_pkr - declaredAmount) > 1
     ) {
       const recAmt = Math.round(parsed.extracted_amount_pkr).toLocaleString('en-PK');
-      const decAmt = Math.round(body.declaredAmountPkr).toLocaleString('en-PK');
+      const decAmt = Math.round(declaredAmount).toLocaleString('en-PK');
       return new Response(
         JSON.stringify({
           ok: true,
@@ -292,7 +337,7 @@ Return ONLY valid JSON with these exact keys:
     if (parsed.amount_matches) score += 15;
     else if (
       typeof parsed.extracted_amount_pkr === 'number' &&
-      Math.abs(parsed.extracted_amount_pkr - body.declaredAmountPkr) > 1
+      Math.abs(parsed.extracted_amount_pkr - declaredAmount) > 1
     ) {
       score -= 25;
     }

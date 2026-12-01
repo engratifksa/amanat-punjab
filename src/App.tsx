@@ -509,8 +509,16 @@ export default function App() {
               await dataClient.updateDonationStatus(donationId, status, reason, partialBy);
               await refreshData();
             }}
+            onUpdateDonationAmount={async (donationId, newAmountPkr) => {
+              await dataClient.updateDonationAmount(donationId, newAmountPkr);
+              await refreshData();
+            }}
             onApproveCase={async (caseId) => {
               await dataClient.approveCase(caseId);
+              await refreshData();
+            }}
+            onUpdateCaseDetails={async (caseId, patch) => {
+              await dataClient.updateCaseDetails(caseId, patch);
               await refreshData();
             }}
             onUpdateCaseStatus={async (caseId, status, reason, partialBy) => {

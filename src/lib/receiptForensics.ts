@@ -370,8 +370,11 @@ export async function inspectPaymentReceipt(params: {
     }
     if (hitTransferWords.length >= 3) score += 5;
 
-    // Never allow High Trust if official receiver account is NOT detected on the slip
+    // Never allow High Trust or Review-75% if official receiver OR declared PKR amount is NOT detected on the slip
     if (!receiverMatched && candidateAccounts.length > 0) {
+      score = Math.min(score, 45);
+    }
+    if (!amountFound) {
       score = Math.min(score, 45);
     }
 
@@ -499,4 +502,166 @@ export async function verifyTurnstileToken(
   if (!res.ok || !data.ok) {
     throw new Error(data.error || 'Bot verification failed. Please retry the check.');
   }
+}
+
+/**
+ * Validate Field Verifier Official Portrait Photo (blocks QR codes, logos, documents, non-face images).
+ * Layer 1: Gemini Vision AI (`documentType: 'verifier_portrait'`).
+ * Layer 2: Local browser FaceDetector API + Canvas monochrome/QR/skin-tone heuristic fallback.
+ */
+export async function inspectVerifierPortrait(imageDataUrl: string): Promise<{
+  ok: boolean;
+  reason?: string;
+}> {
+  if (!imageDataUrl || !imageDataUrl.startsWith('data:image/')) {
+    return {
+      ok: false,
+      reason: 'Please upload a valid portrait photograph of your face.',
+    };
+  }
+
+  const local = await analyzeReceiptImageLocally(imageDataUrl);
+  if (local.width > 0 && (local.width < 120 || local.height < 120)) {
+    return {
+      ok: false,
+      reason:
+        'Portrait photo is too small or low-resolution. Please upload a clear headshot of your face.',
+    };
+  }
+  if (local.width > 0 && local.stdDev < 8) {
+    return {
+      ok: false,
+      reason: 'Blank or solid-color image detected. Please upload a clear portrait of your face.',
+    };
+  }
+
+  // 1. Server-side Gemini Vision AI Portrait Check
+  try {
+    const res = await fetch(`${SUPABASE_FUNCTIONS_BASE}/verify-receipt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        documentType: 'verifier_portrait',
+        imageDataUrl,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        ok?: boolean;
+        mode?: 'ai_vision' | 'heuristic_fallback';
+        verdict?: ReceiptVerdict;
+        reason_en?: string;
+        reason_ur?: string;
+      };
+      if (data.ok && data.mode === 'ai_vision') {
+        if (data.verdict === 'blocked') {
+          return {
+            ok: false,
+            reason: `${data.reason_en || 'Please upload a clear human headshot portrait (no QR codes, logos, or documents).'}${data.reason_ur ? ` | ${data.reason_ur}` : ''}`,
+          };
+        }
+        return { ok: true };
+      }
+    }
+  } catch {
+    // Fall through to local face / QR heuristic
+  }
+
+  // 2. Local Fallback: Browser FaceDetector API + Canvas QR/Monochrome/Skin-Tone Check
+  if (typeof window !== 'undefined') {
+    const checkResult = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const WinFaceDetector = (
+            window as unknown as {
+              FaceDetector?: new (opts?: { fastMode?: boolean; maxDetectedFaces?: number }) => {
+                detect: (src: HTMLImageElement) => Promise<unknown[]>;
+              };
+            }
+          ).FaceDetector;
+          if (WinFaceDetector) {
+            try {
+              const detector = new WinFaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+              const faces = await detector.detect(img);
+              if (Array.isArray(faces) && faces.length === 0) {
+                resolve({
+                  ok: false,
+                  reason:
+                    'No human face detected in this image. Please upload a clear front-facing headshot of yourself (QR codes, logos, and documents are not allowed). | اس تصویر میں انسانی چہرہ واضح نہیں ہے۔ براہِ کرم اپنی واضح پورٹریٹ تصویر اپ لوڈ کریں۔',
+                });
+                return;
+              }
+            } catch {
+              // Continue to canvas pixel check
+            }
+          }
+
+          const cw = 96;
+          const ch = 96;
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve({ ok: true });
+            return;
+          }
+          ctx.drawImage(img, 0, 0, cw, ch);
+          const data = ctx.getImageData(0, 0, cw, ch).data;
+          let total = 0;
+          let bwExtreme = 0;
+          let skinPixels = 0;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            total += 1;
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+            if (sat < 0.08 && (maxC > 225 || maxC < 45)) {
+              bwExtreme += 1;
+            }
+            const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            if (
+              r > 65 &&
+              g > 40 &&
+              b > 20 &&
+              r > g &&
+              r > b &&
+              cb >= 75 &&
+              cb <= 130 &&
+              cr >= 130 &&
+              cr <= 178
+            ) {
+              skinPixels += 1;
+            }
+          }
+
+          const bwRatio = bwExtreme / Math.max(1, total);
+          const skinRatio = skinPixels / Math.max(1, total);
+
+          if (bwRatio > 0.62 || skinRatio < 0.03) {
+            resolve({
+              ok: false,
+              reason:
+                'This image does not appear to be a real human portrait photo (QR codes, logos, and black-and-white documents are blocked). Please upload a clear headshot of your face. | یہ تصویر حقیقی پورٹریٹ نہیں لگتی۔ براہِ کرم اپنے چہرے کی واضح تصویر اپ لوڈ کریں۔',
+            });
+            return;
+          }
+          resolve({ ok: true });
+        } catch {
+          resolve({ ok: true });
+        }
+      };
+      img.onerror = () => resolve({ ok: false, reason: 'Could not read image file.' });
+      img.src = imageDataUrl;
+    });
+    return checkResult;
+  }
+
+  return { ok: true };
 }

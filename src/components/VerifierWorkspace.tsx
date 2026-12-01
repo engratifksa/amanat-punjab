@@ -35,7 +35,7 @@ import { SmartImageCapture } from './SmartImageCapture';
 import { VerifierDynamicIdCard } from './DigitalCards';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { TurnstileWidget } from './TurnstileWidget';
-import { verifyTurnstileToken } from '@/lib/receiptForensics';
+import { inspectVerifierPortrait, verifyTurnstileToken } from '@/lib/receiptForensics';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 
 interface VerifierWorkspaceProps {
@@ -346,6 +346,14 @@ export function VerifierWorkspace({
               setApplying(true);
               try {
                 await verifyTurnstileToken(turnstileToken, turnstileSiteKey);
+                const portraitCheck = await inspectVerifierPortrait(applyPhoto);
+                if (!portraitCheck.ok) {
+                  setApplyError(
+                    portraitCheck.reason ||
+                      'Please upload a clear human portrait headshot of your face.'
+                  );
+                  return;
+                }
                 await onApplyAsVerifier({
                   district: applyDistrict,
                   tehsil: applyTehsil,
@@ -522,6 +530,14 @@ export function VerifierWorkspace({
               }
               setApplying(true);
               try {
+                const portraitCheck = await inspectVerifierPortrait(applyPhoto);
+                if (!portraitCheck.ok) {
+                  setApplyError(
+                    portraitCheck.reason ||
+                      'Please upload a clear human portrait headshot of your face.'
+                  );
+                  return;
+                }
                 await onApplyAsVerifier({
                   district: verifierProfile.district,
                   tehsil: verifierProfile.tehsil,
@@ -529,6 +545,10 @@ export function VerifierWorkspace({
                   phone: applyPhone.trim() || verifierProfile.phone,
                   photo_url: applyPhoto,
                 });
+              } catch (err) {
+                setApplyError(
+                  err instanceof Error ? err.message : 'Could not update portrait photo.'
+                );
               } finally {
                 setApplying(false);
               }
