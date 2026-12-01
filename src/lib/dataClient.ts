@@ -1731,16 +1731,32 @@ export const dataClient = {
     const cleanAmount = Math.max(1, Math.round(newAmountPkr));
     let caseId: string | null = null;
     let campaignId: string | null = null;
+    let prevAmount = cleanAmount;
+    let txRef = '';
+    let donorEmail: string | null = null;
+    let donorTelegramId: string | null = null;
+    let targetCode = 'AMANAT';
+    let vendorName = 'Amanat Escrow Vendor';
+    let district = 'Punjab';
 
     if (supabase) {
       const { data: don } = await supabase
         .from('donations')
-        .select('case_id, campaign_id')
+        .select('case_id, campaign_id, amount_pkr, transaction_ref, donor_email')
         .eq('id', donationId)
         .maybeSingle();
-      const rec = don as { case_id?: string | null; campaign_id?: string | null } | null;
+      const rec = don as {
+        case_id?: string | null;
+        campaign_id?: string | null;
+        amount_pkr?: number;
+        transaction_ref?: string;
+        donor_email?: string | null;
+      } | null;
       caseId = rec?.case_id ?? null;
       campaignId = rec?.campaign_id ?? null;
+      prevAmount = rec?.amount_pkr ?? cleanAmount;
+      txRef = rec?.transaction_ref ?? '';
+      donorEmail = rec?.donor_email?.trim() || null;
 
       const { error } = await supabase
         .from('donations')
@@ -1748,18 +1764,78 @@ export const dataClient = {
         .eq('id', donationId);
       if (error) throw error;
 
-      if (campaignId) await recalculateCampaignTotals(campaignId);
-      if (caseId) await recalculateCaseTotals(caseId);
+      if (campaignId) {
+        await recalculateCampaignTotals(campaignId);
+        const { data: camp } = await supabase
+          .from('crowdfunding_campaigns')
+          .select('campaign_code, vendor_name, district')
+          .eq('id', campaignId)
+          .maybeSingle();
+        if (camp) {
+          targetCode = (camp as CrowdfundingCampaign).campaign_code;
+          vendorName = (camp as CrowdfundingCampaign).vendor_name;
+          district = (camp as CrowdfundingCampaign).district;
+        }
+      }
+      if (caseId) {
+        await recalculateCaseTotals(caseId);
+        const { data: cs } = await supabase
+          .from('cases')
+          .select('case_code, vendor_name, district')
+          .eq('id', caseId)
+          .maybeSingle();
+        if (cs) {
+          targetCode = (cs as WelfareCase).case_code;
+          vendorName = (cs as WelfareCase).vendor_name;
+          district = (cs as WelfareCase).district;
+        }
+      }
+      if (donorEmail) {
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('telegram_chat_id')
+          .ilike('email', donorEmail)
+          .limit(1);
+        const tg = (prof?.[0] as { telegram_chat_id?: string | null } | undefined)
+          ?.telegram_chat_id;
+        if (tg?.trim()) donorTelegramId = tg.trim();
+      }
     } else {
       const localDon = await localDb.donations.get(donationId);
       caseId = localDon?.case_id ?? null;
       campaignId = localDon?.campaign_id ?? null;
+      prevAmount = localDon?.amount_pkr ?? cleanAmount;
+      txRef = localDon?.transaction_ref ?? '';
+      donorEmail = localDon?.donor_email?.trim() || null;
     }
 
     await localDb.donations.update(donationId, { amount_pkr: cleanAmount });
     if (!supabase) {
       if (campaignId) await recalculateCampaignTotals(campaignId);
       if (caseId) await recalculateCaseTotals(caseId);
+    }
+
+    if (prevAmount !== cleanAmount) {
+      const oldFmt = prevAmount.toLocaleString('en-PK');
+      const newFmt = cleanAmount.toLocaleString('en-PK');
+      await emitNotification(
+        {
+          event_type: 'donation_pledged',
+          audience: 'donor',
+          target_code: targetCode,
+          case_id: caseId,
+          campaign_id: campaignId,
+          title_en: `Contribution Amount Adjusted (Ref: ${txRef || targetCode})`,
+          title_ur: `عطیہ کی رقم میں تصحیح (ریفرنس: ${txRef || targetCode})`,
+          body_en: `After verifying your payment receipt against our escrow bank statement, our Verification Board adjusted your recorded contribution from PKR ${oldFmt} to PKR ${newFmt}. For any questions, contact support@amanatpunjab.org.`,
+          body_ur: `آپ کی ادائیگی کی رسید اور بینک اسٹیٹمنٹ کی تصدیق کے بعد بورڈ نے آپ کی درج کردہ رقم ${oldFmt} روپے سے درست کر کے ${newFmt} روپے کر دی ہے۔ کسی بھی سوال کے لیے support@amanatpunjab.org پر رابطہ کریں۔`,
+          vendor_name: vendorName,
+          district,
+          collected_pkr: cleanAmount,
+        },
+        donorEmail ? [donorEmail] : [],
+        donorTelegramId ? [donorTelegramId] : []
+      );
     }
   },
 
