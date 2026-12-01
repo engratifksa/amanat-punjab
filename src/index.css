@@ -43,3 +43,36 @@
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+
+/* Amanat Shield Fintech Receipt Laser Scan & Shimmer Animations */
+@keyframes amanatScanBeam {
+  0% {
+    top: 8%;
+    opacity: 0.95;
+  }
+  50% {
+    top: 86%;
+    opacity: 1;
+  }
+  100% {
+    top: 8%;
+    opacity: 0.95;
+  }
+}
+
+@keyframes amanatShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-amanat-scan {
+  animation: amanatScanBeam 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.animate-amanat-shimmer {
+  animation: amanatShimmer 1.8s linear infinite;
+}

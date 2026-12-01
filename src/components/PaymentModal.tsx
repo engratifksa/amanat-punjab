@@ -218,6 +218,108 @@ export function PaymentModal({
       aria-modal="true"
     >
       <div className="relative my-auto w-full max-w-2xl rounded-2xl sm:rounded-3xl bg-white shadow-glass-lg border border-emerald-900/15 overflow-hidden">
+        {/* Executive Fintech Amanat Shield Verification Overlay */}
+        {submitting && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-emerald-950/85 backdrop-blur-md p-5 sm:p-8">
+            <div className="w-full max-w-md rounded-3xl border border-emerald-400/25 bg-gradient-to-b from-emerald-900/95 via-emerald-950/98 to-slate-950/98 p-6 sm:p-7 text-white shadow-2xl space-y-5">
+              {/* Top Live Laser Scanner Preview */}
+              <div className="flex flex-col items-center text-center">
+                <div className="relative h-28 w-24 rounded-2xl border border-emerald-400/40 bg-slate-900/80 p-1.5 shadow-lg overflow-hidden">
+                  {proofUrl ? (
+                    <img
+                      src={proofUrl}
+                      alt="Scanning receipt"
+                      className="h-full w-full rounded-xl object-cover opacity-80"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center rounded-xl bg-emerald-900/50">
+                      <FileText className="h-9 w-9 text-emerald-300/80" />
+                    </div>
+                  )}
+                  {/* Corner Scanner Brackets */}
+                  <span className="pointer-events-none absolute left-1.5 top-1.5 h-3 w-3 rounded-tl border-l-2 border-t-2 border-gold-400" />
+                  <span className="pointer-events-none absolute right-1.5 top-1.5 h-3 w-3 rounded-tr border-r-2 border-t-2 border-gold-400" />
+                  <span className="pointer-events-none absolute left-1.5 bottom-1.5 h-3 w-3 rounded-bl border-l-2 border-b-2 border-gold-400" />
+                  <span className="pointer-events-none absolute right-1.5 bottom-1.5 h-3 w-3 rounded-br border-r-2 border-b-2 border-gold-400" />
+                  {/* Glowing Animated Laser Scan Beam */}
+                  <div className="animate-amanat-scan pointer-events-none absolute left-1 right-1 h-0.5 rounded-full bg-gradient-to-r from-transparent via-gold-300 to-transparent shadow-[0_0_12px_3px_rgba(251,191,36,0.85)]" />
+                </div>
+
+                <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-gold-400/35 bg-gold-500/15 px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-gold-200">
+                  <ShieldCheck className="h-3.5 w-3.5 text-gold-300" />
+                  <span>Amanat Shield AI Verification</span>
+                </div>
+
+                <h4 className="mt-2.5 text-base font-extrabold tracking-tight text-white">
+                  Verifying Your Escrow Receipt
+                </h4>
+                <p dir="rtl" className="mt-1 text-xs text-emerald-200/90">
+                  امانت شیلڈ آپ کی ادائیگی کی رسید اور رقم کی تصدیق کر رہا ہے — براہِ کرم انتظار کریں
+                </p>
+              </div>
+
+              {/* Smooth Shimmer Progress Bar */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200/80">
+                  <span>Security Inspection Progress</span>
+                  <span className="font-mono text-gold-300">
+                    {[24, 52, 78, 95][Math.min(submitStepIdx, 3)]}%
+                  </span>
+                </div>
+                <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="relative h-full rounded-full bg-gradient-to-r from-emerald-400 via-gold-400 to-emerald-300 transition-all duration-700 ease-out overflow-hidden"
+                    style={{ width: `${[24, 52, 78, 95][Math.min(submitStepIdx, 3)]}%` }}
+                  >
+                    <div className="animate-amanat-shimmer absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean 4-Step Fintech Verification Stepper */}
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2.5">
+                {[
+                  'Checking duplicate fingerprint & bot shield',
+                  'Cross-checking PKR amount, TID & official escrow account',
+                  'Sealing escrow pledge & generating QR certificate',
+                  'Sending Primary Inbox email & Telegram alert',
+                ].map((label, idx) => {
+                  const isDone = idx < submitStepIdx;
+                  const isCurrent = idx === submitStepIdx;
+                  return (
+                    <div
+                      key={label}
+                      className={cn(
+                        'flex items-center gap-2.5 text-xs transition-all duration-300',
+                        isDone
+                          ? 'text-emerald-300 font-semibold'
+                          : isCurrent
+                          ? 'text-white font-bold'
+                          : 'text-emerald-100/35'
+                      )}
+                    >
+                      {isDone ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      ) : isCurrent ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-gold-300 shrink-0" />
+                      ) : (
+                        <span className="h-4 w-4 flex items-center justify-center shrink-0">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-100/30" />
+                        </span>
+                      )}
+                      <span>{label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-center text-[10px] font-medium text-emerald-200/60">
+                Please do not refresh or close this window until your QR certificate appears.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-4 bg-emerald-950 px-6 py-5 text-white">
           <div>
@@ -343,15 +445,15 @@ export function PaymentModal({
                     </label>
                     <Input
                       type="number"
-                      min={500}
-                      step={500}
+                      min={1}
+                      step={1}
                       required
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
-                      placeholder="25000"
+                      placeholder="e.g. 500"
                     />
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {[5000, 15000, 25000, 50000].map((preset) => (
+                      {[500, 1000, 5000, 25000].map((preset) => (
                         <button
                           key={preset}
                           type="button"
@@ -465,45 +567,6 @@ export function PaymentModal({
                   </div>
                 )}
 
-                {submitting && (
-                  <div className="rounded-2xl border border-emerald-300 bg-emerald-950 p-4 text-white shadow-lg space-y-2.5">
-                    <div className="flex items-center gap-3">
-                      <Loader2 className="h-5 w-5 animate-spin text-gold-300 shrink-0" />
-                      <div>
-                        <p className="text-xs font-extrabold text-gold-200">
-                          Amanat Shield Is Verifying Your Submission — Please Do Not Close
-                        </p>
-                        <p dir="rtl" className="text-[11px] text-emerald-200/90 mt-0.5">
-                          براہِ کرم چند سیکنڈ انتظار کریں، امانت شیلڈ آپ کی رسید کی تصدیق کر رہا ہے...
-                        </p>
-                      </div>
-                    </div>
-                    <div className="space-y-1.5 pl-1">
-                      {[
-                        'Verifying human check & perceptual duplicate shield...',
-                        'Inspecting payment receipt authenticity (Amanat Shield AI/OCR)...',
-                        'Recording escrow pledge & generating QR certificate...',
-                        'Dispatching Primary Inbox email & Telegram alert...',
-                      ].map((label, idx) => (
-                        <div
-                          key={label}
-                          className={cn(
-                            'flex items-center gap-2 text-[11px] transition-opacity',
-                            idx < submitStepIdx
-                              ? 'text-emerald-300 font-bold'
-                              : idx === submitStepIdx
-                              ? 'text-white font-extrabold'
-                              : 'text-emerald-100/40'
-                          )}
-                        >
-                          <span>{idx < submitStepIdx ? '✓' : idx === submitStepIdx ? '⏳' : '○'}</span>
-                          <span>{label}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 <Button
                   type="submit"
                   variant="gold"
@@ -516,7 +579,7 @@ export function PaymentModal({
                   ) : (
                     <ShieldCheck className="h-5 w-5" />
                   )}
-                  <span>{submitting ? 'Amanat Shield Inspecting Receipt...' : t('payment.submit')}</span>
+                  <span>{submitting ? 'Verifying with Amanat Shield...' : t('payment.submit')}</span>
                 </Button>
               </form>
             </>

@@ -21,6 +21,7 @@ interface VerifyReceiptRequest {
   expectedIban?: string;
   expectedAccountTitle?: string;
   expectedChannel?: string;
+  allExpectedAccounts?: Array<{ value: string; accountTitle: string }>;
   vendorName?: string;
   caseCategory?: string;
 }
@@ -69,6 +70,13 @@ Deno.serve(async (req: Request) => {
     const base64Data = match[2];
 
     const isBeneficiaryInvoice = body.documentType === 'beneficiary_invoice';
+    const officialAccountsText =
+      Array.isArray(body.allExpectedAccounts) && body.allExpectedAccounts.length > 0
+        ? body.allExpectedAccounts
+            .map((a) => `${a.accountTitle || 'Amanat'} (${a.value})`)
+            .join(' | ')
+        : `${body.expectedAccountTitle || 'Amanat'} (${body.expectedIban || 'Amanat Escrow'})`;
+
     const prompt = isBeneficiaryInvoice
       ? `You are a Pakistani welfare case document inspector for Amanat Direct Welfare Escrow.
 Inspect the attached image and compare it against the applicant's declared request:
@@ -93,9 +101,14 @@ Return ONLY valid JSON with these exact keys:
 Inspect the attached image carefully and compare it against the donor's declared details:
 - Declared Amount: PKR ${body.declaredAmountPkr}
 - Declared Transaction Ref: ${body.declaredTxRef || 'not provided'}
-- Expected Official Receiver IBAN / Account: ${body.expectedIban || 'Amanat Escrow'}
-- Expected Official Account Title: ${body.expectedAccountTitle || 'Amanat'}
-- Payment Channel: ${body.expectedChannel || 'Bank/Raast/Wallet'}
+- Official Amanat Escrow Receiver Accounts (transfer to ANY of these is valid): ${officialAccountsText}
+- Selected Payment Channel: ${body.expectedChannel || 'Bank/Raast/Wallet'}
+
+CRITICAL RULES:
+1. "is_payment_receipt": true ONLY for a completed bank/Raast/IBFT/JazzCash/EasyPaisa/SadaPay/NayaPay/Alfa/Meezan transfer receipt. MUST be false for bank app home screens, "Account Selection", "Add New Account", IBAN info cards, balance screens, selfies, or unrelated photos.
+2. "extracted_amount_pkr": extract the exact numeric transfer amount in PKR (e.g. 100 for "PKR 100" or "Rs. 100.00"). Do NOT confuse account balance or fee with transfer amount.
+3. "amount_matches": true ONLY if extracted_amount_pkr equals ${body.declaredAmountPkr} (within +/- 1 PKR).
+4. "receiver_mismatch": set false if the receiver ("To" / "transferred to") matches ANY of the official Amanat escrow accounts above — ALLOWING masked account digits (e.g. "*******9003" matching "0305-6299003", or "***********7277" matching "PK91MEZN0098430105967277") and minor Pakistani phonetic spelling variations (e.g. "KASHIF RAFEEQ" matching "Kashif Rafique"). Set true ONLY if the money was clearly sent to an unrelated person/account.
 
 Return ONLY valid JSON with these exact keys:
 {
@@ -217,6 +230,55 @@ Return ONLY valid JSON with these exact keys:
           reason_ur:
             'یہ رسید ناکام (Failed) ٹرانزیکشن دکھا رہی ہے۔ براہِ کرم مکمل اور کامیاب ادائیگی کی رسید اپ لوڈ کریں۔',
           short_summary: parsed.short_summary || 'Failed transaction receipt.',
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Hard block explicit Amount Mismatch on donor receipts (e.g. receipt shows PKR 100 but donor typed PKR 500)
+    if (
+      !isBeneficiaryInvoice &&
+      typeof parsed.extracted_amount_pkr === 'number' &&
+      parsed.extracted_amount_pkr > 0 &&
+      Math.abs(parsed.extracted_amount_pkr - body.declaredAmountPkr) > 1
+    ) {
+      const recAmt = Math.round(parsed.extracted_amount_pkr).toLocaleString('en-PK');
+      const decAmt = Math.round(body.declaredAmountPkr).toLocaleString('en-PK');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: true,
+          transaction_status: txStatus,
+          extracted_amount_pkr: parsed.extracted_amount_pkr,
+          extracted_tx_ref: parsed.extracted_tx_ref ?? null,
+          extracted_receiver: parsed.extracted_receiver ?? null,
+          trust_score: 12,
+          verdict: 'blocked',
+          reason_en: `Amount Mismatch: Your receipt shows PKR ${recAmt}, but you entered PKR ${decAmt}. Please enter the exact amount shown on your payment receipt.`,
+          reason_ur: `رقم میں فرق: آپ کی رسید پر ${recAmt} روپے درج ہیں جبکہ آپ نے ${decAmt} روپے لکھے ہیں۔ براہِ کرم رسید کے مطابق درست رقم درج کریں۔`,
+          short_summary: `Blocked: Receipt shows PKR ${recAmt} vs declared PKR ${decAmt}.`,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Hard block if money was clearly transferred to an unrelated non-Amanat account
+    if (!isBeneficiaryInvoice && parsed.receiver_mismatch === true && parsed.extracted_receiver) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'ai_vision',
+          is_payment_receipt: true,
+          transaction_status: txStatus,
+          extracted_amount_pkr: parsed.extracted_amount_pkr ?? null,
+          extracted_tx_ref: parsed.extracted_tx_ref ?? null,
+          extracted_receiver: parsed.extracted_receiver,
+          trust_score: 15,
+          verdict: 'blocked',
+          reason_en: `Receiver Mismatch: This receipt shows transfer to "${parsed.extracted_receiver}" rather than Amanat's official escrow account. Please verify the receiver account and upload the correct receipt.`,
+          reason_ur: `وصول کنندہ اکاؤنٹ مختلف ہے: یہ رسید امانت کے سرکاری ایسکرو اکاؤنٹ کے بجائے "${parsed.extracted_receiver}" پر ادائیگی دکھا رہی ہے۔ براہِ کرم درست رسید اپ لوڈ کریں۔`,
+          short_summary: `Blocked: Transfer receiver "${parsed.extracted_receiver}" does not match official Amanat escrow.`,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

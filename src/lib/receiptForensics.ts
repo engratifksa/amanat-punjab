@@ -286,6 +286,32 @@ export async function inspectPaymentReceipt(params: {
       lower.includes(amtComma) ||
       compact.includes(amtStr);
 
+    // Strict Amount Mismatch Hard Block in Local OCR:
+    // If receipt explicitly prints a PKR/Rs. amount (e.g. "PKR 100" / "Rs. 100.00") that does NOT match declared amount!
+    if (!amountFound) {
+      const currencyMatches = Array.from(
+        ocrText.matchAll(/(?:pkr|rs\.?|rupees?)\s*[:.]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi)
+      );
+      const parsedAmounts = currencyMatches
+        .map((m) => Number((m[1] || '').replace(/,/g, '')))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (
+        parsedAmounts.length > 0 &&
+        !parsedAmounts.some((n) => Math.abs(n - params.declaredAmountPkr) <= 1)
+      ) {
+        const recAmt = Math.round(parsedAmounts[0]).toLocaleString('en-PK');
+        const decAmt = Math.round(params.declaredAmountPkr).toLocaleString('en-PK');
+        return {
+          dhash: local.dhash,
+          trust_score: 12,
+          verdict: 'blocked',
+          summary: `OCR Blocked: Receipt shows PKR ${recAmt} vs declared PKR ${decAmt}.`,
+          blocked_reason: `Amount Mismatch: Your receipt shows PKR ${recAmt}, but you entered PKR ${decAmt}. Please enter the exact amount shown on your payment receipt. | رقم میں فرق: آپ کی رسید پر ${recAmt} روپے درج ہیں جبکہ آپ نے ${decAmt} روپے لکھے ہیں۔ براہِ کرم رسید کے مطابق درست رقم درج کریں۔`,
+          mode: 'local_ocr',
+        };
+      }
+    }
+
     const refDigits = params.declaredTxRef.replace(/[^a-z0-9]/gi, '').toLowerCase();
     const refDigitsOnly = params.declaredTxRef.replace(/\D/g, '');
     const refFound =

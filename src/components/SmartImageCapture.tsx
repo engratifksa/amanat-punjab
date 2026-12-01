@@ -64,7 +64,7 @@ export function SmartImageCapture({
   const uploadRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const [rawSource, setRawSource] = useState<string | null>(null);
-  const [preset, setPreset] = useState<CropPreset>('4:3');
+  const [preset, setPreset] = useState<CropPreset>('original');
   const [processing, setProcessing] = useState(false);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
