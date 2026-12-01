@@ -534,6 +534,10 @@ export default function App() {
               await dataClient.logAdminAudit(entry);
               await refreshData();
             }}
+            onClearAuditLogs={async () => {
+              await dataClient.clearAdminAuditLogs();
+              await refreshData();
+            }}
             onAssignVerifier={async (caseId, verifierId) => {
               await dataClient.assignVerifierToCase(caseId, verifierId);
               await refreshData();

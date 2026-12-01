@@ -159,6 +159,7 @@ interface AdminWorkspaceProps {
     target_code: string;
     details?: string;
   }) => Promise<void>;
+  onClearAuditLogs: () => Promise<void>;
   onAssignVerifier: (caseId: string, verifierId: string) => Promise<void>;
   onToggleVerifier: (profileId: string, accredited: boolean) => Promise<void>;
   onResetVerifierDevice: (profileId: string) => Promise<void>;
@@ -202,6 +203,7 @@ export function AdminWorkspace({
   onUpdateOfficer,
   onResetOfficerPassword,
   onLogAudit,
+  onClearAuditLogs,
   onAssignVerifier,
   onToggleVerifier,
   onResetVerifierDevice,
@@ -2064,6 +2066,7 @@ export function AdminWorkspace({
           onCreateOfficer={onCreateOfficer}
           onUpdateOfficer={onUpdateOfficer}
           onResetOfficerPassword={onResetOfficerPassword}
+          onClearAuditLogs={onClearAuditLogs}
           onNotice={setNotice}
         />
       ) : isMasterAdmin ? (

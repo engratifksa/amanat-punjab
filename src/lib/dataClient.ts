@@ -3143,6 +3143,13 @@ export const dataClient = {
     }
   },
 
+  async clearAdminAuditLogs(): Promise<void> {
+    if (supabase) {
+      const { error } = await supabase.from('admin_audit_logs').delete().neq('id', '');
+      if (error) throw error;
+    }
+  },
+
   async requestAdminPasswordRecovery(): Promise<{ sentTo: string }> {
     const settings = await getActiveSettings();
     const recoveryEmail =

@@ -9,6 +9,7 @@ import {
   History,
   MapPin,
   Send,
+  Trash2,
 } from 'lucide-react';
 import type { AdminAuditLog, AdminOfficer, OfficerPermissionTier } from '@/types/amanat';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
@@ -43,6 +44,7 @@ interface BoardOfficersTabProps {
     auditDetails: string
   ) => Promise<void>;
   onResetOfficerPassword: (id: string, newPassword: string) => Promise<void>;
+  onClearAuditLogs: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
 
@@ -52,8 +54,10 @@ export function BoardOfficersTab({
   onCreateOfficer,
   onUpdateOfficer,
   onResetOfficerPassword,
+  onClearAuditLogs,
   onNotice,
 }: BoardOfficersTabProps) {
+  const [clearingAudit, setClearingAudit] = useState(false);
   const [fullName, setFullName] = useState('');
   const [cnic, setCnic] = useState('');
   const [phone, setPhone] = useState('');
@@ -458,16 +462,46 @@ export function BoardOfficersTab({
               <History className="h-5 w-5 text-gold-600" />
               Immutable Audit Activity Log ({auditLogs.length})
             </h2>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={auditLogs.length === 0}
-              onClick={() => exportAuditLogsCsv(auditLogs)}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Audit CSV
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={auditLogs.length === 0}
+                onClick={() => exportAuditLogsCsv(auditLogs)}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export Audit CSV
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                disabled={auditLogs.length === 0 || clearingAudit}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      `Permanently clear all ${auditLogs.length} audit log entries from the backend database? Consider exporting CSV first.`
+                    )
+                  )
+                    return;
+                  setClearingAudit(true);
+                  try {
+                    await onClearAuditLogs();
+                    onNotice('Cleared all Audit Activity Logs from the backend database.');
+                  } catch (err) {
+                    onNotice(
+                      err instanceof Error ? err.message : 'Failed to clear audit logs.'
+                    );
+                  } finally {
+                    setClearingAudit(false);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {clearingAudit ? 'Clearing...' : 'Clear Log'}
+              </Button>
+            </div>
           </div>
 
           {auditLogs.length === 0 ? (
