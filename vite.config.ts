@@ -13,6 +13,9 @@ export default defineConfig({
         'pwa-192x192.png',
         'pwa-512x512.png',
         'og-banner.jpg',
+        'cert-letterhead.jpg',
+        'cert-emblem.png',
+        'cert-watermark.jpg',
       ],
       manifest: {
         name: 'Amanat — Sacred Trust & Direct Welfare',
