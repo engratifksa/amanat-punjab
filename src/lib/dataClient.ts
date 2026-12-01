@@ -93,6 +93,113 @@ export async function uploadMediaToStorage(
   }
 }
 
+export async function removeStorageMediaUrls(
+  urls: Array<string | null | undefined>
+): Promise<void> {
+  if (!supabase) return;
+  const marker = '/storage/v1/object/public/amanat-media/';
+  const paths = Array.from(
+    new Set(
+      urls
+        .filter((u): u is string => typeof u === 'string' && u.includes(marker))
+        .map((u) => {
+          const after = u.split(marker)[1] ?? '';
+          const clean = after.split('?')[0].trim();
+          try {
+            return decodeURIComponent(clean);
+          } catch {
+            return clean;
+          }
+        })
+        .filter((p) => p.length > 0)
+    )
+  );
+  if (paths.length === 0) return;
+  try {
+    await supabase.storage.from('amanat-media').remove(paths);
+  } catch {
+    // Non-blocking if object was already removed
+  }
+}
+
+async function recalculateCampaignTotals(campaignId: string): Promise<void> {
+  if (supabase) {
+    const { data } = await supabase
+      .from('donations')
+      .select('amount_pkr, status')
+      .eq('campaign_id', campaignId);
+    const rows = (data ?? []) as Array<{ amount_pkr: number; status: Donation['status'] }>;
+    const collected = rows
+      .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
+      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+    const pledged = rows
+      .filter((d) => d.status === 'pledged_pending_verify')
+      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+    const donorCount = rows.filter(
+      (d) => d.status === 'confirmed' || d.status === 'paid_to_vendor'
+    ).length;
+    await supabase
+      .from('crowdfunding_campaigns')
+      .update({
+        collected_amount_pkr: collected,
+        pledged_amount_pkr: pledged,
+        donor_count: donorCount,
+      })
+      .eq('id', campaignId);
+    return;
+  }
+  const rows = await localDb.donations.where('campaign_id').equals(campaignId).toArray();
+  const collected = rows
+    .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
+    .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+  const pledged = rows
+    .filter((d) => d.status === 'pledged_pending_verify')
+    .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+  const donorCount = rows.filter(
+    (d) => d.status === 'confirmed' || d.status === 'paid_to_vendor'
+  ).length;
+  await localDb.crowdfunding_campaigns.update(campaignId, {
+    collected_amount_pkr: collected,
+    pledged_amount_pkr: pledged,
+    donor_count: donorCount,
+  });
+}
+
+async function recalculateCaseTotals(caseId: string): Promise<void> {
+  if (supabase) {
+    const { data } = await supabase
+      .from('donations')
+      .select('amount_pkr, status')
+      .eq('case_id', caseId);
+    const rows = (data ?? []) as Array<{ amount_pkr: number; status: Donation['status'] }>;
+    const raised = rows
+      .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
+      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+    const pledged = rows
+      .filter((d) => d.status === 'pledged_pending_verify')
+      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+    await supabase
+      .from('cases')
+      .update({
+        raised_amount_pkr: raised,
+        pledged_amount_pkr: pledged,
+      })
+      .eq('id', caseId);
+    return;
+  }
+  const rows = await localDb.donations.where('case_id').equals(caseId).toArray();
+  const raised = rows
+    .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
+    .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+  const pledged = rows
+    .filter((d) => d.status === 'pledged_pending_verify')
+    .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
+  await localDb.cases.update(caseId, {
+    raised_amount_pkr: raised,
+    pledged_amount_pkr: pledged,
+  });
+}
+
 class AmanatLocalDB extends Dexie {
   profiles!: EntityTable<Profile, 'id'>;
   crowdfunding_campaigns!: EntityTable<CrowdfundingCampaign, 'id'>;
@@ -2027,36 +2134,153 @@ export const dataClient = {
   async deleteCampaign(id: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      await supabase.from('crowdfunding_campaigns').delete().eq('id', id);
-      return;
+      const [campRes, donsRes] = await Promise.all([
+        supabase
+          .from('crowdfunding_campaigns')
+          .select('vendor_invoice_url, disbursement_receipt_url')
+          .eq('id', id)
+          .maybeSingle(),
+        supabase.from('donations').select('id, payment_proof_url').eq('campaign_id', id),
+      ]);
+      const camp = campRes.data as {
+        vendor_invoice_url?: string | null;
+        disbursement_receipt_url?: string | null;
+      } | null;
+      const linkedDons = (donsRes.data ?? []) as Array<{
+        id: string;
+        payment_proof_url?: string | null;
+      }>;
+
+      await Promise.all([
+        supabase.from('donations').delete().eq('campaign_id', id),
+        supabase.from('notifications').delete().eq('campaign_id', id),
+        supabase.from('notification_subscriptions').delete().eq('campaign_id', id),
+      ]);
+      const { error } = await supabase.from('crowdfunding_campaigns').delete().eq('id', id);
+      if (error) throw error;
+
+      await removeStorageMediaUrls([
+        camp?.vendor_invoice_url,
+        camp?.disbursement_receipt_url,
+        ...linkedDons.map((d) => d.payment_proof_url),
+      ]);
     }
+    await localDb.donations.where('campaign_id').equals(id).delete();
+    await localDb.notifications.where('campaign_id').equals(id).delete();
+    await localDb.notification_subscriptions.where('campaign_id').equals(id).delete();
     await localDb.crowdfunding_campaigns.delete(id);
   },
 
   async deleteCase(id: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      await supabase.from('cases').delete().eq('id', id);
-      return;
+      const [caseRes, verRes, donsRes] = await Promise.all([
+        supabase
+          .from('cases')
+          .select('vendor_invoice_url, disbursement_receipt_url')
+          .eq('id', id)
+          .maybeSingle(),
+        supabase.from('field_verifications').select('id, evidence_urls').eq('case_id', id),
+        supabase.from('donations').select('id, payment_proof_url').eq('case_id', id),
+      ]);
+      const c = caseRes.data as {
+        vendor_invoice_url?: string | null;
+        disbursement_receipt_url?: string | null;
+      } | null;
+      const linkedVers = (verRes.data ?? []) as Array<{
+        id: string;
+        evidence_urls?: string[] | null;
+      }>;
+      const linkedDons = (donsRes.data ?? []) as Array<{
+        id: string;
+        payment_proof_url?: string | null;
+      }>;
+
+      await Promise.all([
+        supabase.from('field_verifications').delete().eq('case_id', id),
+        supabase.from('donations').delete().eq('case_id', id),
+        supabase.from('notifications').delete().eq('case_id', id),
+        supabase.from('notification_subscriptions').delete().eq('case_id', id),
+      ]);
+      const { error } = await supabase.from('cases').delete().eq('id', id);
+      if (error) throw error;
+
+      await removeStorageMediaUrls([
+        c?.vendor_invoice_url,
+        c?.disbursement_receipt_url,
+        ...linkedVers.flatMap((v) => v.evidence_urls ?? []),
+        ...linkedDons.map((d) => d.payment_proof_url),
+      ]);
     }
+    await localDb.field_verifications.where('case_id').equals(id).delete();
+    await localDb.donations.where('case_id').equals(id).delete();
+    await localDb.notifications.where('case_id').equals(id).delete();
+    await localDb.notification_subscriptions.where('case_id').equals(id).delete();
     await localDb.cases.delete(id);
   },
 
   async deleteDonation(id: string): Promise<void> {
     await ensureLocalSeeded();
+    let caseId: string | null = null;
+    let campaignId: string | null = null;
+
     if (supabase) {
-      await supabase.from('donations').delete().eq('id', id);
-      return;
+      const { data: don } = await supabase
+        .from('donations')
+        .select('case_id, campaign_id, payment_proof_url')
+        .eq('id', id)
+        .maybeSingle();
+      const rec = don as {
+        case_id?: string | null;
+        campaign_id?: string | null;
+        payment_proof_url?: string | null;
+      } | null;
+      caseId = rec?.case_id ?? null;
+      campaignId = rec?.campaign_id ?? null;
+
+      const { error } = await supabase.from('donations').delete().eq('id', id);
+      if (error) throw error;
+
+      await removeStorageMediaUrls([rec?.payment_proof_url]);
+      if (campaignId) await recalculateCampaignTotals(campaignId);
+      if (caseId) await recalculateCaseTotals(caseId);
+    } else {
+      const localDon = await localDb.donations.get(id);
+      caseId = localDon?.case_id ?? null;
+      campaignId = localDon?.campaign_id ?? null;
     }
+
     await localDb.donations.delete(id);
+    if (!supabase) {
+      if (campaignId) await recalculateCampaignTotals(campaignId);
+      if (caseId) await recalculateCaseTotals(caseId);
+    }
   },
 
   async deleteProfile(id: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      await supabase.from('profiles').delete().eq('id', id);
-      return;
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('photo_url')
+        .eq('id', id)
+        .maybeSingle();
+      const rec = prof as { photo_url?: string | null } | null;
+
+      await Promise.all([
+        supabase.from('cases').update({ assigned_verifier_id: null }).eq('assigned_verifier_id', id),
+        supabase.from('field_verifications').delete().eq('verifier_id', id),
+      ]);
+      const { error } = await supabase.from('profiles').delete().eq('id', id);
+      if (error) throw error;
+
+      await removeStorageMediaUrls([rec?.photo_url]);
     }
+    const assignedCases = await localDb.cases.where('assigned_verifier_id').equals(id).toArray();
+    for (const c of assignedCases) {
+      await localDb.cases.update(c.id, { assigned_verifier_id: null });
+    }
+    await localDb.field_verifications.where('verifier_id').equals(id).delete();
     await localDb.profiles.delete(id);
   },
 
