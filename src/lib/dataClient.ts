@@ -2845,14 +2845,43 @@ export const dataClient = {
       }
     }
 
+    // Layer 2B: Check Image-Extracted Transaction Ref (catches cropped/re-screenshotted receipts even with a fake typed Ref!)
+    const normExtractedRef = forensic.extracted_tx_ref
+      ? normalizeTxRef(forensic.extracted_tx_ref)
+      : '';
+    if (normExtractedRef && normExtractedRef.length >= 5) {
+      const dupExtracted = activeNonRejected.find(
+        (d) =>
+          (d.normalized_tx_ref &&
+            (d.normalized_tx_ref === normExtractedRef ||
+              d.normalized_tx_ref.includes(normExtractedRef) ||
+              normExtractedRef.includes(d.normalized_tx_ref))) ||
+          normalizeTxRef(d.transaction_ref) === normExtractedRef
+      );
+      if (dupExtracted) {
+        throw new Error(
+          `Duplicate Receipt Reference Detected on Image: The Transaction ID printed on this receipt ("${forensic.extracted_tx_ref}") was already submitted for PKR ${dupExtracted.amount_pkr.toLocaleString('en-PK')}. Please upload a new transfer receipt. | اس رسید پر درج ٹرانزیکشن آئی ڈی پہلے ہی استعمال ہو چکی ہے۔`
+        );
+      }
+    }
+
+    // Layer 3: Smart Perceptual dHash Check
+    // Same-bank receipts (e.g. two separate Bank Alfalah or JazzCash transfers) share 95% identical layout,
+    // so only block visual similarity when Amanat Shield could NOT verify a genuinely different Transaction Ref on the image.
     if (forensic.dhash) {
       const nearDup = activeNonRejected.find(
         (d) => d.receipt_dhash && dhashHammingDistance(d.receipt_dhash, forensic.dhash) <= 6
       );
       if (nearDup) {
-        throw new Error(
-          `Re-used or Cropped Receipt Detected: This image visually matches an already-submitted receipt (Ref "${nearDup.transaction_ref}", PKR ${nearDup.amount_pkr.toLocaleString('en-PK')}). Please upload a new transfer receipt. | یہ رسید پہلے اپ لوڈ کی گئی رسید سے مشابہت رکھتی ہے۔`
+        const prevRefNorm = nearDup.normalized_tx_ref || normalizeTxRef(nearDup.transaction_ref);
+        const hasVerifiedDistinctRef = Boolean(
+          forensic.tx_ref_verified_on_image && normRef && prevRefNorm && normRef !== prevRefNorm
         );
+        if (!hasVerifiedDistinctRef) {
+          throw new Error(
+            `Re-used or Cropped Receipt Detected: This image visually matches an already-submitted receipt (Ref "${nearDup.transaction_ref}", PKR ${nearDup.amount_pkr.toLocaleString('en-PK')}). Please upload a new transfer receipt with a clearly visible new Transaction ID. | یہ رسید پہلے اپ لوڈ کی گئی رسید سے مشابہت رکھتی ہے۔`
+          );
+        }
       }
     }
 

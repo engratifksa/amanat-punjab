@@ -14,6 +14,8 @@ export interface ReceiptForensicResult {
   verdict: ReceiptVerdict;
   summary: string;
   blocked_reason?: string;
+  extracted_tx_ref?: string | null;
+  tx_ref_verified_on_image?: boolean;
   mode: 'ai_vision' | 'local_ocr' | 'local_forensic';
 }
 
@@ -207,11 +209,20 @@ export async function inspectPaymentReceipt(params: {
         mode?: 'ai_vision' | 'heuristic_fallback';
         trust_score?: number;
         verdict?: ReceiptVerdict;
+        extracted_tx_ref?: string | null;
         reason_en?: string;
         reason_ur?: string;
         short_summary?: string;
       };
       if (data.ok && data.mode === 'ai_vision' && data.verdict) {
+        const normDecl = (params.declaredTxRef || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const normDeclDigits = (params.declaredTxRef || '').replace(/\D/g, '');
+        const normExt = (data.extracted_tx_ref || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const normExtDigits = (data.extracted_tx_ref || '').replace(/\D/g, '');
+        const refVerifiedOnImage = Boolean(
+          (normDecl.length >= 5 && normExt.length >= 5 && (normExt.includes(normDecl) || normDecl.includes(normExt))) ||
+          (normDeclDigits.length >= 5 && normExtDigits.length >= 5 && (normExtDigits.includes(normDeclDigits) || normDeclDigits.includes(normExtDigits)))
+        );
         return {
           dhash: local.dhash,
           trust_score: data.trust_score ?? 50,
@@ -221,6 +232,8 @@ export async function inspectPaymentReceipt(params: {
             data.verdict === 'blocked'
               ? `${data.reason_en || 'Attachment does not appear to be a valid payment receipt.'}${data.reason_ur ? ` | ${data.reason_ur}` : ''}`
               : undefined,
+          extracted_tx_ref: data.extracted_tx_ref ?? null,
+          tx_ref_verified_on_image: refVerifiedOnImage,
           mode: 'ai_vision',
         };
       }
@@ -382,11 +395,18 @@ export async function inspectPaymentReceipt(params: {
     const verdict: ReceiptVerdict =
       score >= 80 ? 'high_trust' : score >= 55 ? 'needs_review' : 'quarantined';
 
+    const ocrRefMatch = ocrText.match(
+      /(?:ref\s*#?|tid|trx\s*id|transaction\s*id|rrn|stan)\s*[:#-]?\s*([a-z0-9-]{5,24})/i
+    );
+    const ocrExtractedRef = ocrRefMatch?.[1]?.trim() || (refFound ? params.declaredTxRef.trim() : null);
+
     return {
       dhash: local.dhash,
       trust_score: score,
       verdict,
       summary: `OCR Shield (${score}%): ${notes.join(' · ')}`,
+      extracted_tx_ref: ocrExtractedRef,
+      tx_ref_verified_on_image: refFound,
       mode: 'local_ocr',
     };
   }
