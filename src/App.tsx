@@ -538,6 +538,10 @@ export default function App() {
               await dataClient.resetOfficerPassword(id, newPassword);
               await refreshData();
             }}
+            onDeleteOfficer={async (id, officerLabel) => {
+              await dataClient.deleteAdminOfficer(id, officerLabel);
+              await refreshData();
+            }}
             onLogAudit={async (entry) => {
               await dataClient.logAdminAudit(entry);
               await refreshData();

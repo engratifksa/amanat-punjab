@@ -44,6 +44,7 @@ interface BoardOfficersTabProps {
     auditDetails: string
   ) => Promise<void>;
   onResetOfficerPassword: (id: string, newPassword: string) => Promise<void>;
+  onDeleteOfficer: (id: string, officerLabel: string) => Promise<void>;
   onClearAuditLogs: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
@@ -54,6 +55,7 @@ export function BoardOfficersTab({
   onCreateOfficer,
   onUpdateOfficer,
   onResetOfficerPassword,
+  onDeleteOfficer,
   onClearAuditLogs,
   onNotice,
 }: BoardOfficersTabProps) {
@@ -447,6 +449,32 @@ export function BoardOfficersTab({
                           Reactivate
                         </>
                       )}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      title={`Permanently delete @${off.username}`}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `Permanently delete Board Officer ${off.full_name} (@${off.username}) from the backend database?`
+                          )
+                        )
+                          return;
+                        try {
+                          await onDeleteOfficer(off.id, `${off.full_name} (@${off.username})`);
+                          onNotice(`Deleted Board Officer ${off.full_name} (@${off.username}) from backend.`);
+                        } catch (err) {
+                          onNotice(
+                            err instanceof Error ? err.message : 'Failed to delete Board Officer.'
+                          );
+                        }
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
                     </Button>
                   </div>
                 </div>

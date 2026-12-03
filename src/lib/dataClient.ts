@@ -3320,6 +3320,20 @@ export const dataClient = {
     }
   },
 
+  async deleteAdminOfficer(id: string, officerLabel?: string): Promise<void> {
+    if (supabase) {
+      const { error } = await supabase.from('admin_officers').delete().eq('id', id);
+      if (error) throw error;
+      await this.logAdminAudit({
+        actor_name: 'Master Admin',
+        actor_role: 'master_admin',
+        action: 'DELETED_BOARD_OFFICER',
+        target_code: officerLabel || id,
+        details: 'Permanently deleted Board Officer from backend database',
+      });
+    }
+  },
+
   async requestAdminPasswordRecovery(): Promise<{ sentTo: string }> {
     const settings = await getActiveSettings();
     const recoveryEmail =

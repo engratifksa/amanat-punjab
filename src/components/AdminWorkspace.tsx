@@ -163,6 +163,7 @@ interface AdminWorkspaceProps {
     auditDetails: string
   ) => Promise<void>;
   onResetOfficerPassword: (id: string, newPassword: string) => Promise<void>;
+  onDeleteOfficer: (id: string, officerLabel: string) => Promise<void>;
   onLogAudit: (entry: {
     actor_name: string;
     actor_role: 'master_admin' | 'officer_partial' | 'officer_full';
@@ -215,6 +216,7 @@ export function AdminWorkspace({
   onCreateOfficer,
   onUpdateOfficer,
   onResetOfficerPassword,
+  onDeleteOfficer,
   onLogAudit,
   onClearAuditLogs,
   onAssignVerifier,
@@ -2315,6 +2317,7 @@ export function AdminWorkspace({
           onCreateOfficer={onCreateOfficer}
           onUpdateOfficer={onUpdateOfficer}
           onResetOfficerPassword={onResetOfficerPassword}
+          onDeleteOfficer={onDeleteOfficer}
           onClearAuditLogs={onClearAuditLogs}
           onNotice={setNotice}
         />
