@@ -5,3 +5,5 @@ dist
 .env.*.local
 .vercel
 *.log
+whatsapp-gateway/auth_info/
+whatsapp-gateway/.env

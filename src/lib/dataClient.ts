@@ -382,6 +382,7 @@ export interface CreateDonationInput {
   payment_proof_url: string | null;
   donor_email?: string;
   donor_telegram_id?: string;
+  donor_whatsapp_phone?: string;
 }
 
 export interface CreateVerificationInput {
@@ -425,7 +426,7 @@ async function getActiveSettings(): Promise<AppSettings> {
 }
 
 async function saveSubscription(sub: Omit<NotificationSubscription, 'id' | 'created_at'>) {
-  if (!sub.email && !sub.telegram_chat_id) return;
+  if (!sub.email && !sub.telegram_chat_id && !sub.whatsapp_phone) return;
   const record: NotificationSubscription = {
     ...sub,
     id: generateId('sub'),
@@ -444,7 +445,8 @@ async function emitNotification(
     'senderEmail' | 'recipient_emails' | 'recipient_telegram_ids'
   >,
   extraEmails: string[] = [],
-  extraTelegramIds: string[] = []
+  extraTelegramIds: string[] = [],
+  extraWhatsAppPhones: string[] = []
 ): Promise<NotificationRecord> {
   const settings = await getActiveSettings();
   const senderEmail =
@@ -455,6 +457,7 @@ async function emitNotification(
   let subs: NotificationSubscription[] = [];
   const dbDiscoveredEmails: string[] = [];
   const profileDiscoveredTelegramIds: string[] = [];
+  const discoveredWhatsAppPhones: string[] = [];
 
   if (supabase) {
     const query = supabase.from('notification_subscriptions').select('*');
@@ -485,13 +488,18 @@ async function emitNotification(
       if (partial.audience === 'beneficiary' || partial.audience === 'both') {
         const { data: cRow } = await supabase
           .from('cases')
-          .select('beneficiary_account_email')
+          .select('beneficiary_account_email, beneficiary_phone')
           .eq('id', partial.case_id)
           .maybeSingle();
-        if (cRow && (cRow as { beneficiary_account_email?: string | null }).beneficiary_account_email) {
-          dbDiscoveredEmails.push(
-            (cRow as { beneficiary_account_email: string }).beneficiary_account_email
-          );
+        const cObj = cRow as {
+          beneficiary_account_email?: string | null;
+          beneficiary_phone?: string | null;
+        } | null;
+        if (cObj?.beneficiary_account_email) {
+          dbDiscoveredEmails.push(cObj.beneficiary_account_email);
+        }
+        if (cObj?.beneficiary_phone?.trim()) {
+          discoveredWhatsAppPhones.push(cObj.beneficiary_phone.trim());
         }
       }
     }
@@ -522,27 +530,38 @@ async function emitNotification(
     )
   );
 
-  // Auto-resolve saved Telegram Chat IDs from `profiles` for every targeted recipient
+  // Auto-resolve saved Telegram Chat IDs & WhatsApp numbers from `profiles` for every targeted recipient
   if (targetUserEmails.length > 0) {
     if (supabase) {
       const { data: profRows } = await supabase
         .from('profiles')
-        .select('email, telegram_chat_id')
+        .select('email, telegram_chat_id, whatsapp_phone, phone')
         .in('email', targetUserEmails);
-      for (const p of (profRows ?? []) as Array<{ email?: string | null; telegram_chat_id?: string | null }>) {
+      for (const p of (profRows ?? []) as Array<{
+        email?: string | null;
+        telegram_chat_id?: string | null;
+        whatsapp_phone?: string | null;
+        phone?: string | null;
+      }>) {
         if (p.telegram_chat_id?.trim()) {
           profileDiscoveredTelegramIds.push(p.telegram_chat_id.trim());
+        }
+        const waNum = p.whatsapp_phone?.trim() || p.phone?.trim();
+        if (waNum) {
+          discoveredWhatsAppPhones.push(waNum);
         }
       }
     } else {
       const allProfs = await localDb.profiles.toArray();
       for (const p of allProfs) {
-        if (
-          p.email &&
-          targetUserEmails.includes(p.email.trim().toLowerCase()) &&
-          p.telegram_chat_id?.trim()
-        ) {
-          profileDiscoveredTelegramIds.push(p.telegram_chat_id.trim());
+        if (p.email && targetUserEmails.includes(p.email.trim().toLowerCase())) {
+          if (p.telegram_chat_id?.trim()) {
+            profileDiscoveredTelegramIds.push(p.telegram_chat_id.trim());
+          }
+          const waNum = p.whatsapp_phone?.trim() || p.phone?.trim();
+          if (waNum) {
+            discoveredWhatsAppPhones.push(waNum);
+          }
         }
       }
     }
@@ -571,6 +590,18 @@ async function emitNotification(
     )
   );
 
+  const whatsappPhones = Array.from(
+    new Set(
+      [
+        ...extraWhatsAppPhones,
+        ...discoveredWhatsAppPhones,
+        ...filteredSubs.map((s) => s.whatsapp_phone ?? ''),
+      ]
+        .map((p) => p.trim())
+        .filter((p) => p.replace(/\D/g, '').length >= 10)
+    )
+  );
+
   const record = createNotificationRecord({
     ...partial,
     senderEmail,
@@ -578,7 +609,11 @@ async function emitNotification(
     recipient_telegram_ids: telegramIds,
   });
 
-  record.channels_status = await dispatchMultiChannelNotification(record, settings);
+  record.channels_status = await dispatchMultiChannelNotification(
+    record,
+    settings,
+    whatsappPhones
+  );
 
   if (supabase) {
     await supabase.from('notifications').insert(record);
@@ -2912,20 +2947,24 @@ export const dataClient = {
       const { data, error } = await supabase.from('donations').insert(donation).select().single();
       if (error) throw error;
 
-      // Persist donor notification subscription (Email + Telegram Chat ID) for milestone & status alerts
+      // Persist donor notification subscription (Email + Telegram + WhatsApp) for milestone & status alerts
       await saveSubscription({
         role: 'donor',
         case_id: input.case_id,
         campaign_id: input.campaign_id,
         email: input.donor_email?.trim() || null,
         telegram_chat_id: input.donor_telegram_id?.trim() || null,
+        whatsapp_phone: input.donor_whatsapp_phone?.trim() || null,
       });
 
-      // Also save Telegram Chat ID onto the donor's profile so future alerts always reach them
-      if (input.donor_email?.trim() && input.donor_telegram_id?.trim()) {
+      // Also save Telegram Chat ID & WhatsApp Number onto the donor's profile so future alerts always reach them
+      if (input.donor_email?.trim() && (input.donor_telegram_id?.trim() || input.donor_whatsapp_phone?.trim())) {
+        const profPatch: Record<string, string> = {};
+        if (input.donor_telegram_id?.trim()) profPatch.telegram_chat_id = input.donor_telegram_id.trim();
+        if (input.donor_whatsapp_phone?.trim()) profPatch.whatsapp_phone = input.donor_whatsapp_phone.trim();
         await supabase
           .from('profiles')
-          .update({ telegram_chat_id: input.donor_telegram_id.trim() })
+          .update(profPatch)
           .eq('email', input.donor_email.trim().toLowerCase());
       }
 

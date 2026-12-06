@@ -52,6 +52,7 @@ interface PaymentModalProps {
     payment_proof_url: string | null;
     donor_email?: string;
     donor_telegram_id?: string;
+    donor_whatsapp_phone?: string;
   }) => Promise<Donation>;
   existingDonation?: Donation | null;
 }
@@ -83,6 +84,7 @@ export function PaymentModal({
   const [txRef, setTxRef] = useState<string>('');
   const [donorEmail, setDonorEmail] = useState<string>(defaultDonorEmail);
   const [donorTelegramId, setDonorTelegramId] = useState<string>(defaultDonorTelegramId);
+  const [donorWhatsApp, setDonorWhatsApp] = useState<string>('');
   const [editingTelegram, setEditingTelegram] = useState<boolean>(!defaultDonorTelegramId);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
@@ -170,6 +172,7 @@ export function PaymentModal({
         payment_proof_url: proofUrl,
         donor_email: donorEmail.trim() || undefined,
         donor_telegram_id: donorTelegramId.trim() || undefined,
+        donor_whatsapp_phone: donorWhatsApp.trim() || undefined,
       });
       setCompletedDonation(created);
       confetti({
@@ -500,7 +503,14 @@ export function PaymentModal({
                       onChange={(e) => setDonorEmail(e.target.value)}
                       placeholder="Your Email (sent from notifications@amanatpunjab.org)"
                     />
-                    <div className="flex items-center gap-1.5">
+                    <Input
+                      type="tel"
+                      value={donorWhatsApp}
+                      onChange={(e) => setDonorWhatsApp(e.target.value)}
+                      placeholder="WhatsApp Number (e.g. 0305-6299003)"
+                      className="font-mono"
+                    />
+                    <div className="flex items-center gap-1.5 sm:col-span-2">
                       <div className="relative flex-1">
                         <Input
                           type="text"

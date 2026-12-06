@@ -20,6 +20,10 @@ interface DispatchPayload {
   emailText?: string;
   recipientTelegramIds: string[];
   telegramText: string;
+  recipientWhatsAppPhones?: string[];
+  whatsappText?: string;
+  whatsappGatewayUrl?: string;
+  whatsappGatewayKey?: string;
 }
 
 function stripHtmlToPlainText(html: string): string {
@@ -60,8 +64,10 @@ Deno.serve(async (req: Request) => {
       email: 'skipped' as 'delivered' | 'failed' | 'skipped',
       emailProvider: 'none' as 'resend' | 'gmail' | 'mixed' | 'none',
       telegram: 'skipped' as 'delivered' | 'failed' | 'skipped',
+      whatsapp: 'skipped' as 'delivered' | 'failed' | 'skipped',
       emailCount: 0,
       telegramCount: 0,
+      whatsappCount: 0,
     };
 
     const uniqueRecipients = Array.from(
@@ -189,6 +195,60 @@ Deno.serve(async (req: Request) => {
       }
       results.telegram = sent > 0 ? 'delivered' : 'failed';
       results.telegramCount = sent;
+    }
+
+    // 3. Dispatch Bilingual WhatsApp Alert via Self-Hosted Amanat WhatsApp Gateway API (Phase 2 public HTTPS)
+    const waUrl = (
+      Deno.env.get('WHATSAPP_GATEWAY_URL') ??
+      payload.whatsappGatewayUrl ??
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const waKey = (
+      Deno.env.get('WHATSAPP_GATEWAY_KEY') ??
+      payload.whatsappGatewayKey ??
+      ''
+    ).trim();
+    const waPhones = Array.from(
+      new Set(
+        (payload.recipientWhatsAppPhones ?? [])
+          .map((p) => String(p || '').trim())
+          .filter((p) => p.replace(/\D/g, '').length >= 10)
+      )
+    );
+    const isPublicWaUrl =
+      waUrl.startsWith('https://') ||
+      (waUrl.startsWith('http://') &&
+        !waUrl.includes('localhost') &&
+        !waUrl.includes('127.0.0.1'));
+
+    if (isPublicWaUrl && waPhones.length > 0 && payload.whatsappText?.trim()) {
+      try {
+        const waRes = await fetch(`${waUrl}/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Amanat-WA-Key': waKey,
+          },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            phones: waPhones,
+            text: payload.whatsappText.trim(),
+          }),
+        });
+        if (waRes.ok) {
+          const waJson = (await waRes.json()) as { deliveredCount?: number };
+          const count = waJson.deliveredCount ?? 0;
+          results.whatsappCount = count;
+          results.whatsapp = count > 0 ? 'delivered' : 'failed';
+        } else {
+          results.whatsapp = 'failed';
+        }
+      } catch (waErr) {
+        console.warn('WhatsApp Gateway dispatch error (non-blocking):', waErr);
+        results.whatsapp = 'failed';
+      }
     }
 
     return new Response(JSON.stringify({ ok: true, results }), {

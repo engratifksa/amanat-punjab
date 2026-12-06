@@ -1,0 +1,15 @@
+{
+  "name": "amanat-whatsapp-gateway",
+  "version": "1.0.0",
+  "description": "Zero-cost self-hosted WhatsApp Multi-Device REST API Gateway for Amanat Direct Welfare Escrow (Punjab, Pakistan)",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.1.0",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

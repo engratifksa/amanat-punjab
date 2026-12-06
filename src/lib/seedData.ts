@@ -591,6 +591,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     gmailAppPasswordConfigured: false,
     edgeFunctionUrl: '',
   },
+  whatsapp_gateway: {
+    enabled: false,
+    gatewayUrl: 'http://localhost:3100',
+    apiKey: 'amanat-wa-local-dev-key',
+    adminWhatsApp: '',
+  },
   admin_password_hash: '', // Populated on first seed via SHA-256 of DEFAULT_INITIAL_PASSWORD
   updated_at: '2026-11-27T08:00:00Z',
 };

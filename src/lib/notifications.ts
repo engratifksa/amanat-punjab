@@ -210,10 +210,35 @@ export function createNotificationRecord(
   };
 }
 
-/** Dispatches to Native PWA Web Notification, Live Telegram Bot (if configured), and Gmail Edge Function (if configured) */
+export function buildWhatsAppCardText(record: NotificationRecord): string {
+  const plainFromTg = (record.telegram_text || '')
+    .replace(/<b>([\s\S]*?)<\/b>/gi, '*$1*')
+    .replace(/<i>([\s\S]*?)<\/i>/gi, '_$1_')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .trim();
+  if (plainFromTg) return plainFromTg;
+  return [
+    `🕌 *Amanat (امانت) · ${record.target_code}*`,
+    `*${record.title_en}*`,
+    '',
+    record.body_en,
+    '',
+    `_${record.title_ur}_`,
+    record.body_ur,
+    '',
+    '🌐 www.amanatpunjab.org · support@amanatpunjab.org',
+  ].join('\n');
+}
+
+/** Dispatches to Native PWA Web Notification, Live Telegram Bot, Email Edge Function, and Amanat WhatsApp Gateway API */
 export async function dispatchMultiChannelNotification(
   record: NotificationRecord,
-  settings: AppSettings
+  settings: AppSettings,
+  recipientWhatsAppPhones: string[] = []
 ): Promise<NotificationRecord['channels_status']> {
   const status: NotificationRecord['channels_status'] = {
     app: 'delivered',
@@ -260,9 +285,23 @@ export async function dispatchMultiChannelNotification(
     status.telegram = okCount > 0 ? 'delivered' : 'failed';
   }
 
-  // 3. Live Gmail SMTP via Supabase Edge Function (if configured)
+  // 3. Live Email + Cloud WhatsApp via Supabase Edge Function (if configured)
+  const waCfg = settings.whatsapp_gateway;
+  const waUrl = (waCfg?.gatewayUrl || '').trim().replace(/\/+$/, '');
+  const waKey = (waCfg?.apiKey || '').trim();
+  const waPhones = Array.from(
+    new Set(
+      recipientWhatsAppPhones
+        .map((p) => p.trim())
+        .filter((p) => p.replace(/\D/g, '').length >= 10)
+    )
+  );
+  const waText = buildWhatsAppCardText(record);
+  const isLocalWa =
+    waUrl.includes('localhost') || waUrl.includes('127.0.0.1');
+
   const edgeUrl = settings.email_gateway?.edgeFunctionUrl?.trim();
-  if (edgeUrl && record.recipient_emails.length > 0) {
+  if (edgeUrl && (record.recipient_emails.length > 0 || (waCfg?.enabled && !isLocalWa && waPhones.length > 0))) {
     try {
       const res = await fetch(edgeUrl, {
         method: 'POST',
@@ -274,11 +313,38 @@ export async function dispatchMultiChannelNotification(
           emailHtml: record.email_html,
           recipientTelegramIds: [],
           telegramText: record.telegram_text,
+          recipientWhatsAppPhones: waCfg?.enabled && !isLocalWa ? waPhones : [],
+          whatsappText: waText,
+          whatsappGatewayUrl: waCfg?.enabled && !isLocalWa ? waUrl : undefined,
+          whatsappGatewayKey: waCfg?.enabled && !isLocalWa ? waKey : undefined,
         }),
       });
-      status.email = res.ok ? 'delivered' : 'failed';
+      if (record.recipient_emails.length > 0) {
+        status.email = res.ok ? 'delivered' : 'failed';
+      }
     } catch {
-      status.email = 'failed';
+      if (record.recipient_emails.length > 0) {
+        status.email = 'failed';
+      }
+    }
+  }
+
+  // 4. Local Phase-1 Direct WhatsApp Gateway Dispatch (when gatewayUrl is localhost:3100)
+  if (waCfg?.enabled && isLocalWa && waUrl && waPhones.length > 0) {
+    try {
+      await fetch(`${waUrl}/send`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Amanat-WA-Key': waKey,
+        },
+        body: JSON.stringify({
+          phones: waPhones,
+          text: waText,
+        }),
+      });
+    } catch {
+      // Non-blocking fallback — Email & Telegram still delivered cleanly
     }
   }
 

@@ -103,6 +103,7 @@ export interface Profile {
   photo_url?: string | null;
   cnic_number?: string | null;
   telegram_chat_id?: string | null;
+  whatsapp_phone?: string | null;
   trusted_device_hash?: string | null;
   is_frozen?: boolean;
   frozen_reason?: string | null;
@@ -314,6 +315,13 @@ export interface SecurityControlsConfig {
   turnstileSiteKey: string;
 }
 
+export interface WhatsAppGatewayConfig {
+  enabled: boolean;
+  gatewayUrl: string;
+  apiKey: string;
+  adminWhatsApp: string;
+}
+
 export interface AppSettings {
   id: 'global';
   app_mode?: AppDataMode;
@@ -321,6 +329,7 @@ export interface AppSettings {
   escrow_accounts: EscrowAccounts;
   telegram_config: TelegramSecurityConfig;
   email_gateway?: EmailGatewayConfig;
+  whatsapp_gateway?: WhatsAppGatewayConfig;
   security_controls?: SecurityControlsConfig;
   admin_password_hash: string;
   recovery_code_hash?: string | null;
@@ -349,6 +358,7 @@ export interface NotificationSubscription {
   campaign_id: string | null;
   email: string | null;
   telegram_chat_id: string | null;
+  whatsapp_phone?: string | null;
   created_at: string;
 }
 

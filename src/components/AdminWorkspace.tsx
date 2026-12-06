@@ -38,6 +38,7 @@ import { TelegramGuideModal } from './TelegramGuideModal';
 import { BoardOfficersTab } from './BoardOfficersTab';
 import { BankReconcileModal } from './BankReconcileModal';
 import { AdminUniversalSearch } from './AdminUniversalSearch';
+import { AdminWhatsAppGatewayCard } from './AdminWhatsAppGatewayCard';
 import {
   parseAndVerifyBackupJson,
   triggerBackupDownload,
@@ -2332,6 +2333,12 @@ export function AdminWorkspace({
               modify, then <strong>Save</strong> or <strong>Cancel</strong>.
             </span>
           </div>
+
+          <AdminWhatsAppGatewayCard
+            settings={settings}
+            onSaveSettings={onSaveSettings}
+            onNotice={setNotice}
+          />
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* 1. Social Media & Direct Contact Bar + Telegram 2FA Setup */}
