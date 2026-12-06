@@ -23,8 +23,9 @@ import type {
   Profile,
   VerifierRecommendation,
   WelfareCase,
+  WhatsAppGatewayConfig,
 } from '@/types/amanat';
-import { formatCnicInput, formatPKR } from '@/lib/utils';
+import { formatCnicInput, formatPKR, maskCnic } from '@/lib/utils';
 import { Badge, Button, Card, Input, Select, Textarea } from './ui/primitives';
 import {
   LocationPinPicker,
@@ -35,6 +36,7 @@ import { SmartImageCapture } from './SmartImageCapture';
 import { VerifierDynamicIdCard } from './DigitalCards';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { TurnstileWidget } from './TurnstileWidget';
+import { SmartWhatsAppPhoneField } from './SmartWhatsAppPhoneField';
 import { inspectVerifierPortrait, verifyTurnstileToken } from '@/lib/receiptForensics';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 
@@ -43,12 +45,14 @@ interface VerifierWorkspaceProps {
   profiles: Profile[];
   inviteOnly?: boolean;
   turnstileSiteKey?: string;
+  whatsappGateway?: WhatsAppGatewayConfig;
   onOpenAuth: () => void;
   onApplyAsVerifier: (payload: {
     district: string;
     tehsil: string;
     cnic_number: string;
     phone: string;
+    whatsapp_phone?: string | null;
     photo_url: string;
     telegram_chat_id?: string | null;
     invite_code?: string;
@@ -78,6 +82,7 @@ export function VerifierWorkspace({
   profiles,
   inviteOnly = false,
   turnstileSiteKey = '',
+  whatsappGateway,
   onOpenAuth,
   onApplyAsVerifier,
   cases,
@@ -102,6 +107,7 @@ export function VerifierWorkspace({
   );
   const [applyCnic, setApplyCnic] = useState('');
   const [applyPhone, setApplyPhone] = useState('');
+  const [applyWhatsApp, setApplyWhatsApp] = useState('');
   const [applyPhoto, setApplyPhoto] = useState<string | null>(null);
   const savedVerifierTelegramId =
     (currentUser
@@ -176,19 +182,53 @@ export function VerifierWorkspace({
   // Gate 2A: Already signed in, hasn't applied as Field Verifier yet -> 1-click apply (NO re-login!)
   if (!isAccredited && !hasApplied) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
-        <Card className="p-8 space-y-5 border-emerald-900/15">
-          <div className="text-center space-y-2">
-            <Badge variant="emerald">Signed in as {currentUser.full_name} ({currentUser.email})</Badge>
-            <h1 className="text-2xl font-extrabold text-emerald-950">
-              Apply to Become an Accredited Field Verifier
-            </h1>
-            <p className="text-sm text-slate-600">
-              Select the Punjab District &amp; Tehsil where you can verify households on the ground.
-              Once Admin approves you, your live 60-second Dynamic QR ID Card unlocks automatically.
-            </p>
+      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+        <Card className="p-6 sm:p-8 space-y-6 border-emerald-900/15 shadow-glass-lg">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
+            <div className="space-y-1.5">
+              <Badge variant="emerald">Signed in as {currentUser.full_name} ({currentUser.email})</Badge>
+              <h1 className="text-2xl font-extrabold text-emerald-950">
+                Volunteer Field Verifier Accreditation
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Complete your verified profile below. Your live 60-second anti-scam ID Card unlocks
+                immediately upon Board approval.
+              </p>
+            </div>
+            {/* Live Official Verifier ID Card Preview */}
+            <div className="shrink-0 w-full sm:w-60 rounded-2xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-emerald-950 p-3.5 text-white shadow-md border border-gold-400/35">
+              <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-gold-300">
+                <span>Amanat Field ID Preview</span>
+                <span>Punjab</span>
+              </div>
+              <div className="mt-2.5 flex items-center gap-3">
+                {applyPhoto ? (
+                  <img
+                    src={applyPhoto}
+                    alt="Portrait preview"
+                    className="h-12 w-12 rounded-xl object-cover border-2 border-gold-400 shrink-0"
+                  />
+                ) : (
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/10 border border-white/20 text-gold-200 shrink-0">
+                    <User className="h-6 w-6" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold truncate">{currentUser.full_name}</p>
+                  <p className="text-[10px] text-emerald-200 truncate">
+                    {applyDistrict} · {applyTehsil}
+                  </p>
+                  <p className="font-mono text-[9px] text-gold-200/90 mt-0.5">
+                    {applyCnic.replace(/\D/g, '').length === 13
+                      ? maskCnic(applyCnic)
+                      : 'CNIC: 35202-*******-*'}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">District *</label>
               <Select
@@ -216,7 +256,7 @@ export function VerifierWorkspace({
                 ))}
               </Select>
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-bold text-slate-700">
                 CNIC Number * (Displayed Masked on ID Card)
               </label>
@@ -228,15 +268,15 @@ export function VerifierWorkspace({
                 className="font-mono"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Mobile Number *
-              </label>
-              <Input
+            <div className="sm:col-span-2">
+              <SmartWhatsAppPhoneField
+                label="Mobile Number (Auto-Checks WhatsApp for Instant Visit Assignments)"
+                phone={applyPhone}
+                onPhoneChange={setApplyPhone}
+                whatsappPhone={applyWhatsApp}
+                onWhatsAppPhoneChange={setApplyWhatsApp}
+                gatewayConfig={whatsappGateway}
                 required
-                value={applyPhone}
-                onChange={(e) => setApplyPhone(e.target.value)}
-                placeholder="0300-1234567"
               />
             </div>
             <div className="sm:col-span-2">
@@ -359,6 +399,7 @@ export function VerifierWorkspace({
                   tehsil: applyTehsil,
                   cnic_number: applyCnic,
                   phone: applyPhone.trim(),
+                  whatsapp_phone: applyWhatsApp.trim() || applyPhone.trim(),
                   photo_url: applyPhoto,
                   telegram_chat_id: applyTelegramId.trim() || null,
                   invite_code: applyInviteCode.trim() || undefined,

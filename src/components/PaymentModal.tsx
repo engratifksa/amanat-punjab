@@ -23,6 +23,7 @@ import type {
   DonationTarget,
   EscrowAccounts,
   PaymentChannel,
+  WhatsAppGatewayConfig,
 } from '@/types/amanat';
 import { ESCROW_PAYMENT_CHANNELS, makeInvoiceDataUrl } from '@/lib/seedData';
 import { formatPKR, getPublicAppUrl, cn } from '@/lib/utils';
@@ -31,6 +32,7 @@ import { Badge, Button, Input } from './ui/primitives';
 import { SmartImageCapture } from './SmartImageCapture';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { TurnstileWidget } from './TurnstileWidget';
+import { SmartWhatsAppPhoneField } from './SmartWhatsAppPhoneField';
 import { verifyTurnstileToken } from '@/lib/receiptForensics';
 
 interface PaymentModalProps {
@@ -39,6 +41,8 @@ interface PaymentModalProps {
   escrowAccounts?: EscrowAccounts;
   defaultDonorEmail?: string;
   defaultDonorTelegramId?: string;
+  defaultDonorWhatsApp?: string;
+  whatsappGateway?: WhatsAppGatewayConfig;
   turnstileSiteKey?: string;
   onClose: () => void;
   onShareTarget?: () => void;
@@ -71,6 +75,8 @@ export function PaymentModal({
   escrowAccounts,
   defaultDonorEmail = '',
   defaultDonorTelegramId = '',
+  defaultDonorWhatsApp = '',
+  whatsappGateway,
   turnstileSiteKey = '',
   onClose,
   onShareTarget,
@@ -84,7 +90,9 @@ export function PaymentModal({
   const [txRef, setTxRef] = useState<string>('');
   const [donorEmail, setDonorEmail] = useState<string>(defaultDonorEmail);
   const [donorTelegramId, setDonorTelegramId] = useState<string>(defaultDonorTelegramId);
-  const [donorWhatsApp, setDonorWhatsApp] = useState<string>('');
+  const [donorWhatsApp, setDonorWhatsApp] = useState<string>(defaultDonorWhatsApp);
+  const [donorPhoneRaw, setDonorPhoneRaw] = useState<string>(defaultDonorWhatsApp);
+  const [editingWhatsApp, setEditingWhatsApp] = useState<boolean>(!defaultDonorWhatsApp);
   const [editingTelegram, setEditingTelegram] = useState<boolean>(!defaultDonorTelegramId);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
@@ -107,6 +115,16 @@ export function PaymentModal({
   useEffect(() => {
     if (defaultDonorEmail) setDonorEmail(defaultDonorEmail);
   }, [defaultDonorEmail]);
+
+  useEffect(() => {
+    if (defaultDonorWhatsApp) {
+      setDonorWhatsApp(defaultDonorWhatsApp);
+      setDonorPhoneRaw(defaultDonorWhatsApp);
+      setEditingWhatsApp(false);
+    } else {
+      setEditingWhatsApp(true);
+    }
+  }, [defaultDonorWhatsApp]);
 
   useEffect(() => {
     if (defaultDonorTelegramId) {
@@ -503,13 +521,45 @@ export function PaymentModal({
                       onChange={(e) => setDonorEmail(e.target.value)}
                       placeholder="Your Email (sent from notifications@amanatpunjab.org)"
                     />
-                    <Input
-                      type="tel"
-                      value={donorWhatsApp}
-                      onChange={(e) => setDonorWhatsApp(e.target.value)}
-                      placeholder="WhatsApp Number (e.g. 0305-6299003)"
-                      className="font-mono"
-                    />
+                    {!editingWhatsApp && Boolean(defaultDonorWhatsApp) ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative flex-1">
+                          <Input
+                            type="tel"
+                            value={donorWhatsApp}
+                            disabled
+                            className="font-mono bg-slate-100 text-slate-600 cursor-not-allowed pr-20"
+                          />
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                            <Lock className="h-2.5 w-2.5" />
+                            WhatsApp
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingWhatsApp(true)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-900/20 bg-white px-2.5 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-50 shrink-0"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="sm:col-span-2">
+                        <SmartWhatsAppPhoneField
+                          label="WhatsApp / Mobile Number (Auto-Checks WhatsApp)"
+                          phone={donorPhoneRaw}
+                          onPhoneChange={(val) => {
+                            setDonorPhoneRaw(val);
+                            setDonorWhatsApp(val);
+                          }}
+                          whatsappPhone={donorWhatsApp}
+                          onWhatsAppPhoneChange={setDonorWhatsApp}
+                          gatewayConfig={whatsappGateway}
+                          compact
+                        />
+                      </div>
+                    )}
                     <div className="flex items-center gap-1.5 sm:col-span-2">
                       <div className="relative flex-1">
                         <Input

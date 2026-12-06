@@ -23,6 +23,7 @@ import type {
   FundingType,
   Profile,
   WelfareCase,
+  WhatsAppGatewayConfig,
 } from '@/types/amanat';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 import { formatPKR, cn, maskCnic, normalizeCnicDigits } from '@/lib/utils';
@@ -32,11 +33,13 @@ import { LocationPinPicker, type GeoCoordinates } from './LocationPinPicker';
 import { SmartImageCapture } from './SmartImageCapture';
 import { TelegramGuideModal } from './TelegramGuideModal';
 import { TurnstileWidget } from './TurnstileWidget';
+import { SmartWhatsAppPhoneField } from './SmartWhatsAppPhoneField';
 import { verifyTurnstileToken } from '@/lib/receiptForensics';
 
 interface BeneficiaryWorkspaceProps {
   currentUser: AuthUserSession | null;
   turnstileSiteKey?: string;
+  whatsappGateway?: WhatsAppGatewayConfig;
   onOpenAuth: () => void;
   onOpenVerifierScanner: () => void;
   cases: WelfareCase[];
@@ -82,6 +85,7 @@ function formatCnic(raw: string): string {
 export function BeneficiaryWorkspace({
   currentUser,
   turnstileSiteKey = '',
+  whatsappGateway,
   onOpenAuth,
   onOpenVerifierScanner,
   cases,
@@ -89,6 +93,7 @@ export function BeneficiaryWorkspace({
   onSubmitCase,
 }: BeneficiaryWorkspaceProps) {
   const { t } = useTranslation();
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [category, setCategory] = useState<CaseCategory>('health');
   const [fundingType, setFundingType] = useState<FundingType>('zakat_eligible');
   const [district, setDistrict] = useState<string>('Kasur');
@@ -98,6 +103,7 @@ export function BeneficiaryWorkspace({
   const [fullName, setFullName] = useState(currentUser?.full_name ?? '');
   const [cnic, setCnic] = useState('');
   const [phone, setPhone] = useState('');
+  const [whatsappPhone, setWhatsappPhone] = useState('');
   const [locationText, setLocationText] = useState('');
   const [coords, setCoords] = useState<GeoCoordinates | null>(null);
 
@@ -317,6 +323,48 @@ export function BeneficiaryWorkspace({
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {/* Modern 3-Step Guided Wizard Progress Bar */}
+            <div className="rounded-2xl border border-emerald-900/10 bg-slate-50/90 p-3.5 space-y-2.5">
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    [1, '1. Identity & WhatsApp'],
+                    [2, '2. Aid & Vendor Bill'],
+                    [3, '3. GPS Pin & Submit'],
+                  ] as const
+                ).map(([stepNum, stepLabel]) => {
+                  const isActive = wizardStep === stepNum;
+                  const isDone = wizardStep > stepNum;
+                  return (
+                    <button
+                      key={stepNum}
+                      type="button"
+                      onClick={() => setWizardStep(stepNum)}
+                      className={cn(
+                        'rounded-xl px-2.5 py-2 text-[11px] font-extrabold transition-all text-center',
+                        isActive
+                          ? 'bg-emerald-900 text-white shadow-sm'
+                          : isDone
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-white text-slate-500 border border-slate-200'
+                      )}
+                    >
+                      {isDone ? '✓ ' : ''}
+                      {stepLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-700 to-gold-500 transition-all duration-300"
+                  style={{ width: `${(wizardStep / 3) * 100}%` }}
+                />
+              </div>
+            </div>
+
+            {wizardStep === 1 && (
+            <div className="space-y-4">
             {/* Strictly Confidential Identity Section */}
             <div className="rounded-2xl border border-emerald-900/15 bg-emerald-50/50 p-4 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
@@ -327,7 +375,7 @@ export function BeneficiaryWorkspace({
                 <Badge variant="emerald">Admin &amp; Verifier Only</Badge>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">
                     Full Name *
@@ -351,20 +399,71 @@ export function BeneficiaryWorkspace({
                     className="font-mono"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Contact Number *
-                  </label>
-                  <Input
-                    required
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="0300-1234567"
-                  />
-                </div>
+              </div>
+
+              <SmartWhatsAppPhoneField
+                label="Contact Mobile Number (Auto-Checks WhatsApp)"
+                phone={phone}
+                onPhoneChange={setPhone}
+                whatsappPhone={whatsappPhone}
+                onWhatsAppPhoneChange={setWhatsappPhone}
+                gatewayConfig={whatsappGateway}
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  {t('beneficiary.district')}
+                </label>
+                <Select
+                  value={district}
+                  onChange={(e) => handleDistrictChange(e.target.value)}
+                >
+                  {Object.keys(PUNJAB_DISTRICTS).map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  {t('beneficiary.tehsil')}
+                </label>
+                <Select value={tehsil} onChange={(e) => setTehsil(e.target.value)}>
+                  {(PUNJAB_DISTRICTS[district] ?? [district]).map((th) => (
+                    <option key={th} value={th}>
+                      {th}
+                    </option>
+                  ))}
+                </Select>
               </div>
             </div>
 
+            <div className="flex justify-end pt-1">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setSubmitError(null);
+                  if (!fullName.trim() || cnic.replace(/\D/g, '').length < 13 || phone.replace(/\D/g, '').length < 10) {
+                    setSubmitError('Please enter your Full Name, valid 13-digit CNIC, and Mobile Number before continuing.');
+                    return;
+                  }
+                  setWizardStep(2);
+                }}
+              >
+                Continue to Aid Details →
+              </Button>
+            </div>
+            </div>
+            )}
+
+            {wizardStep === 2 && (
+            <div className="space-y-4">
             <div>
               <label className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-slate-600">
                 {t('beneficiary.selectCategory')}
@@ -394,33 +493,6 @@ export function BeneficiaryWorkspace({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                  {t('beneficiary.district')}
-                </label>
-                <Select
-                  value={district}
-                  onChange={(e) => handleDistrictChange(e.target.value)}
-                >
-                  {Object.keys(PUNJAB_DISTRICTS).map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                  {t('beneficiary.tehsil')}
-                </label>
-                <Select value={tehsil} onChange={(e) => setTehsil(e.target.value)}>
-                  {(PUNJAB_DISTRICTS[district] ?? [district]).map((th) => (
-                    <option key={th} value={th}>
-                      {th}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700">
                   Zakat / Sadaqah
                 </label>
                 <Select
@@ -430,45 +502,6 @@ export function BeneficiaryWorkspace({
                   <option value="zakat_eligible">{t('funding.zakat_eligible')}</option>
                   <option value="sadaqah_general">{t('funding.sadaqah_general')}</option>
                 </Select>
-              </div>
-            </div>
-
-            {/* Auto-Detect GPS Pin with Edit Option */}
-            <LocationPinPicker
-              label="Household Location Pin (Auto-Detect or Edit — Hidden Publicly)"
-              district={district}
-              tehsil={tehsil}
-              locationText={locationText}
-              coords={coords}
-              onChange={({ locationText: lt, coords: c, detectedCity }) => {
-                setLocationText(lt);
-                setCoords(c);
-                if (detectedCity) {
-                  const matchedDist = Object.keys(PUNJAB_DISTRICTS).find(
-                    (d) =>
-                      detectedCity.toLowerCase().includes(d.toLowerCase()) ||
-                      d.toLowerCase().includes(detectedCity.toLowerCase())
-                  );
-                  if (matchedDist && matchedDist !== district) {
-                    setDistrict(matchedDist);
-                    setTehsil(PUNJAB_DISTRICTS[matchedDist][0]);
-                  }
-                }
-              }}
-              allowEdit
-            />
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                  {t('beneficiary.vendorName')}
-                </label>
-                <Input
-                  required
-                  value={vendorName}
-                  onChange={(e) => setVendorName(e.target.value)}
-                  placeholder="e.g. DHQ Hospital Pharmacy / Al-Noor School"
-                />
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-700">
@@ -482,16 +515,27 @@ export function BeneficiaryWorkspace({
                   onChange={(e) => setAmount(e.target.value)}
                 />
               </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  {t('beneficiary.vendorType')}
+                </label>
+                <Input
+                  value={vendorType}
+                  onChange={(e) => setVendorType(e.target.value)}
+                  placeholder="Hospital, School, Ration Store"
+                />
+              </div>
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                {t('beneficiary.vendorType')}
+                {t('beneficiary.vendorName')}
               </label>
               <Input
-                value={vendorType}
-                onChange={(e) => setVendorType(e.target.value)}
-                placeholder="Hospital, School, Ration Store, Wedding Essentials Vendor"
+                required
+                value={vendorName}
+                onChange={(e) => setVendorName(e.target.value)}
+                placeholder="e.g. DHQ Hospital Pharmacy / Al-Noor School"
               />
             </div>
 
@@ -527,6 +571,56 @@ export function BeneficiaryWorkspace({
                 placeholder="ضرورت کی تفصیل (اختیاری)"
               />
             </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <Button type="button" variant="outline" size="md" onClick={() => setWizardStep(1)}>
+                ← Back
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  setSubmitError(null);
+                  if (!vendorName.trim() || !storyEn.trim()) {
+                    setSubmitError('Please enter the Named Vendor and a short description of the need before continuing.');
+                    return;
+                  }
+                  setWizardStep(3);
+                }}
+              >
+                Continue to Location &amp; Submit →
+              </Button>
+            </div>
+            </div>
+            )}
+
+            {wizardStep === 3 && (
+            <div className="space-y-4">
+            {/* Auto-Detect GPS Pin with Edit Option */}
+            <LocationPinPicker
+              label="Household Location Pin (Auto-Detect or Edit — Hidden Publicly)"
+              district={district}
+              tehsil={tehsil}
+              locationText={locationText}
+              coords={coords}
+              onChange={({ locationText: lt, coords: c, detectedCity }) => {
+                setLocationText(lt);
+                setCoords(c);
+                if (detectedCity) {
+                  const matchedDist = Object.keys(PUNJAB_DISTRICTS).find(
+                    (d) =>
+                      detectedCity.toLowerCase().includes(d.toLowerCase()) ||
+                      d.toLowerCase().includes(detectedCity.toLowerCase())
+                  );
+                  if (matchedDist && matchedDist !== district) {
+                    setDistrict(matchedDist);
+                    setTehsil(PUNJAB_DISTRICTS[matchedDist][0]);
+                  }
+                }
+              }}
+              allowEdit
+            />
 
             <div className="rounded-2xl border border-emerald-900/10 bg-emerald-50/40 p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -613,12 +707,6 @@ export function BeneficiaryWorkspace({
 
             <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
 
-            {submitError && (
-              <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-bold text-rose-900">
-                {submitError}
-              </div>
-            )}
-
             {submitting && (
               <div className="rounded-2xl border border-emerald-300 bg-emerald-950 p-4 text-white flex items-center gap-3 shadow-lg">
                 <Loader2 className="h-5 w-5 animate-spin text-gold-300 shrink-0" />
@@ -633,19 +721,38 @@ export function BeneficiaryWorkspace({
               </div>
             )}
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled={submitting || Boolean(activeCnicCase)}
-            >
-              {submitting
-                ? 'Submitting...'
-                : activeCnicCase
-                ? 'Active Request Already Open for This CNIC'
-                : t('beneficiary.submit')}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                onClick={() => setWizardStep(2)}
+                disabled={submitting}
+              >
+                ← Back
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                className="flex-1"
+                disabled={submitting || Boolean(activeCnicCase)}
+              >
+                {submitting
+                  ? 'Submitting...'
+                  : activeCnicCase
+                  ? 'Active Request Already Open for This CNIC'
+                  : t('beneficiary.submit')}
+              </Button>
+            </div>
+            </div>
+            )}
+
+            {submitError && (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-bold text-rose-900">
+                {submitError}
+              </div>
+            )}
           </form>
         </Card>
 

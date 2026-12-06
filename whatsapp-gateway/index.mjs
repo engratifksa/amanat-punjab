@@ -48,10 +48,12 @@ let connectionState = {
   updatedAt: new Date().toISOString(),
 };
 
-// Anti-ban hourly rate tracker + FIFO queue
+// Anti-ban hourly rate tracker + FIFO queue + 5-min number lookup cache
 const sentTimestamps = [];
 const sendQueue = [];
 let processingQueue = false;
+const numberCheckCache = new Map(); // digits -> { exists: boolean, checkedAt: number }
+const CHECK_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function pruneHourlyTracker() {
   const cutoff = Date.now() - 3600_000;
@@ -303,6 +305,38 @@ const server = http.createServer(async (req, res) => {
       sentThisHour: sentTimestamps.length,
       maxPerHour: MAX_PER_HOUR,
     });
+    return;
+  }
+
+  if (req.method === 'POST' && urlPath === '/check-number') {
+    try {
+      const body = await readJsonBody(req);
+      const digits = normalizeWhatsAppDigits(body.phone);
+      if (!digits) {
+        sendJson(res, 400, { ok: false, error: 'Invalid phone number format' });
+        return;
+      }
+      if (!sock || !connectionState.connected) {
+        sendJson(res, 200, { ok: true, available: null, reason: 'gateway_offline' });
+        return;
+      }
+      const cached = numberCheckCache.get(digits);
+      if (cached && Date.now() - cached.checkedAt < CHECK_CACHE_TTL_MS) {
+        sendJson(res, 200, { ok: true, phone: `+${digits}`, available: cached.exists, cached: true });
+        return;
+      }
+      const jid = `${digits}@s.whatsapp.net`;
+      const [resCheck] = await sock.onWhatsApp(jid);
+      const exists = Boolean(resCheck?.exists);
+      numberCheckCache.set(digits, { exists, checkedAt: Date.now() });
+      sendJson(res, 200, { ok: true, phone: `+${digits}`, available: exists, cached: false });
+    } catch (err) {
+      sendJson(res, 200, {
+        ok: true,
+        available: null,
+        reason: err instanceof Error ? err.message : 'lookup_failed',
+      });
+    }
     return;
   }
 

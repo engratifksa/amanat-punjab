@@ -1341,6 +1341,7 @@ export const dataClient = {
     district?: string;
     tehsil?: string;
     phone?: string | null;
+    whatsapp_phone?: string | null;
     cnic_number?: string | null;
     photo_url?: string | null;
     telegram_chat_id?: string | null;
@@ -1409,6 +1410,12 @@ export const dataClient = {
         if (input.telegram_chat_id?.trim()) {
           patch.telegram_chat_id = input.telegram_chat_id.trim();
         }
+        if (input.phone?.trim()) {
+          patch.phone = input.phone.trim();
+        }
+        if (input.whatsapp_phone?.trim()) {
+          patch.whatsapp_phone = input.whatsapp_phone.trim();
+        }
         if (input.applyAsVerifier) {
           patch.role = 'verifier';
           patch.verifier_applied = true;
@@ -1444,6 +1451,7 @@ export const dataClient = {
         cnic_number: input.cnic_number || null,
         photo_url: uploadedPhoto || null,
         telegram_chat_id: input.telegram_chat_id?.trim() || null,
+        whatsapp_phone: input.whatsapp_phone?.trim() || null,
         is_accredited_verifier: false,
         verifier_applied: Boolean(input.applyAsVerifier),
         verifier_badge_title: input.applyAsVerifier

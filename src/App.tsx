@@ -262,6 +262,8 @@ export default function App() {
       role: session.role,
       district: session.district,
       tehsil: session.tehsil,
+      phone: session.phone ?? null,
+      whatsapp_phone: session.whatsapp_phone ?? null,
       applyAsVerifier: false,
     });
     const enriched: AuthUserSession = {
@@ -414,6 +416,7 @@ export default function App() {
           <BeneficiaryWorkspace
             currentUser={currentUser}
             turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
+            whatsappGateway={settings.whatsapp_gateway}
             onOpenAuth={() => setAuthModalRole('beneficiary')}
             onOpenVerifierScanner={() => setShowVerifierScanner(true)}
             cases={cases}
@@ -430,12 +433,14 @@ export default function App() {
             profiles={profiles}
             inviteOnly={Boolean(settings.security_controls?.verifierInviteOnly)}
             turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
+            whatsappGateway={settings.whatsapp_gateway}
             onOpenAuth={() => setAuthModalRole('verifier')}
             onApplyAsVerifier={async ({
               district,
               tehsil,
               cnic_number,
               phone,
+              whatsapp_phone,
               photo_url,
               telegram_chat_id,
               invite_code,
@@ -449,6 +454,7 @@ export default function App() {
                 tehsil,
                 cnic_number,
                 phone,
+                whatsapp_phone,
                 photo_url,
                 telegram_chat_id,
                 invite_code,
@@ -662,6 +668,7 @@ export default function App() {
         isOpen={authModalRole !== null}
         defaultRole={authModalRole ?? 'donor'}
         turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
+        whatsappGateway={settings.whatsapp_gateway}
         onClose={() => setAuthModalRole(null)}
         onSuccess={handleUserAuthenticated}
       />
@@ -710,6 +717,16 @@ export default function App() {
               )?.telegram_chat_id ?? ''
             : ''
         }
+        defaultDonorWhatsApp={
+          currentUser
+            ? profiles.find(
+                (p) =>
+                  p.id === currentUser.profile_id ||
+                  (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+              )?.whatsapp_phone ?? ''
+            : ''
+        }
+        whatsappGateway={settings.whatsapp_gateway}
         turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
         onClose={() => setDonationTarget(null)}
         onShareTarget={

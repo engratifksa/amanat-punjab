@@ -253,6 +253,8 @@ export interface AuthUserSession {
   provider: 'google' | 'email';
   district: string;
   tehsil: string;
+  phone?: string | null;
+  whatsapp_phone?: string | null;
   profile_id?: string;
 }
 
