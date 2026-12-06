@@ -8,8 +8,12 @@ import {
   QrCode,
   ShieldCheck,
   Save,
+  Lock,
+  Pencil,
+  X,
 } from 'lucide-react';
 import type { AppSettings, WhatsAppGatewayConfig } from '@/types/amanat';
+import { cn } from '@/lib/utils';
 import { Badge, Button, Card, Input } from './ui/primitives';
 
 interface GatewayStatus {
@@ -48,6 +52,7 @@ export function AdminWhatsAppGatewayCard({
   const [apiKey, setApiKey] = useState<string>(initial.apiKey || 'amanat-wa-local-dev-key');
   const [adminWhatsApp, setAdminWhatsApp] = useState<string>(initial.adminWhatsApp || '');
   const [testPhone, setTestPhone] = useState<string>(initial.adminWhatsApp || '');
+  const [editingConfig, setEditingConfig] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
 
   const [status, setStatus] = useState<GatewayStatus | null>(null);
@@ -111,10 +116,19 @@ export function AdminWhatsAppGatewayCard({
         },
       };
       await onSaveSettings(next);
+      setEditingConfig(false);
       onNotice('Saved Amanat WhatsApp Gateway API settings cleanly!');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCancelEdit = () => {
+    setEnabled(initial.enabled);
+    setGatewayUrl(initial.gatewayUrl || 'http://localhost:3100');
+    setApiKey(initial.apiKey || 'amanat-wa-local-dev-key');
+    setAdminWhatsApp(initial.adminWhatsApp || '');
+    setEditingConfig(false);
   };
 
   const handleSendTest = async () => {
@@ -174,7 +188,12 @@ export function AdminWhatsAppGatewayCard({
   };
 
   return (
-    <Card className="p-6 space-y-4 border-emerald-900/15">
+    <Card
+      className={cn(
+        'p-6 space-y-4 border-emerald-900/15 transition-all',
+        editingConfig && 'ring-2 ring-gold-400 border-gold-400'
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-extrabold text-emerald-950 flex items-center gap-2">
@@ -186,77 +205,100 @@ export function AdminWhatsAppGatewayCard({
             zero per-message cost with built-in anti-ban pacing.
           </p>
         </div>
-        {status?.connected ? (
-          <Badge variant="emerald">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            Connected: {status.phone || 'Paired'}
-          </Badge>
-        ) : (
-          <Badge variant={enabled ? 'gold' : 'slate'}>
-            {enabled ? 'Enabled — Check Status' : 'Disabled'}
-          </Badge>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {status?.connected ? (
+            <Badge variant="emerald">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Connected: {status.phone || 'Paired'}
+            </Badge>
+          ) : (
+            <Badge variant={enabled ? 'gold' : 'slate'}>
+              {enabled ? 'Enabled — Check Status' : 'Disabled'}
+            </Badge>
+          )}
+          {editingConfig ? (
+            <div className="flex items-center gap-1.5">
+              <Button type="button" variant="primary" size="sm" disabled={saving} onClick={handleSave}>
+                <Save className="h-3.5 w-3.5" />
+                {saving ? 'Saving...' : 'Save'}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={handleCancelEdit}>
+                <X className="h-3.5 w-3.5" />
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setEditingConfig(true)}
+            >
+              <Lock className="h-3.5 w-3.5 text-slate-500" />
+              <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+              Edit Config
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Enable Toggle + Config Fields */}
+      {/* Enable Toggle + Config Fields (Locked Read-Only by Default) */}
       <div className="rounded-xl border border-emerald-900/10 bg-emerald-50/40 p-3.5 space-y-3">
-        <label className="flex items-center gap-2.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-            className="h-4 w-4 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
-          />
-          <span className="text-xs font-extrabold text-emerald-950">
-            Enable Automatic WhatsApp Notifications (alongside Email &amp; Telegram)
-          </span>
-        </label>
+        <fieldset disabled={!editingConfig} className={cn('space-y-3', !editingConfig && 'opacity-80')}>
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
+            />
+            <span className="text-xs font-extrabold text-emerald-950">
+              Enable Automatic WhatsApp Notifications (alongside Email &amp; Telegram)
+            </span>
+          </label>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-700">
-              Gateway API URL
-            </label>
-            <Input
-              value={gatewayUrl}
-              onChange={(e) => setGatewayUrl(e.target.value)}
-              placeholder="http://localhost:3100 or https://wa.amanatpunjab.org"
-              className="font-mono text-xs bg-white"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                Gateway API URL
+              </label>
+              <Input
+                value={gatewayUrl}
+                onChange={(e) => setGatewayUrl(e.target.value)}
+                placeholder="https://wa.amanatpunjab.org"
+                className="font-mono text-xs bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                Gateway Secret Key (X-Amanat-WA-Key)
+              </label>
+              <Input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="amanat-wa-secret"
+                className="font-mono text-xs bg-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                Admin WhatsApp (Optional Test Number)
+              </label>
+              <Input
+                value={adminWhatsApp}
+                onChange={(e) => {
+                  setAdminWhatsApp(e.target.value);
+                  if (!testPhone) setTestPhone(e.target.value);
+                }}
+                placeholder="+9665... or 03056299003"
+                className="font-mono text-xs bg-white"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-700">
-              Gateway Secret Key (X-Amanat-WA-Key)
-            </label>
-            <Input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="amanat-wa-local-dev-key"
-              className="font-mono text-xs bg-white"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-700">
-              Admin WhatsApp (Optional Test Number)
-            </label>
-            <Input
-              value={adminWhatsApp}
-              onChange={(e) => {
-                setAdminWhatsApp(e.target.value);
-                if (!testPhone) setTestPhone(e.target.value);
-              }}
-              placeholder="03056299003"
-              className="font-mono text-xs bg-white"
-            />
-          </div>
-        </div>
+        </fieldset>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="primary" size="sm" disabled={saving} onClick={handleSave}>
-            <Save className="h-3.5 w-3.5" />
-            {saving ? 'Saving...' : 'Save WhatsApp Config'}
-          </Button>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
             type="button"
             variant="outline"
@@ -267,7 +309,7 @@ export function AdminWhatsAppGatewayCard({
             <QrCode className="h-3.5 w-3.5 text-emerald-700" />
             {checking ? 'Checking...' : 'Check Status / Load QR'}
           </Button>
-          {status?.connected && (
+          {status?.connected && editingConfig && (
             <Button
               type="button"
               variant="outline"

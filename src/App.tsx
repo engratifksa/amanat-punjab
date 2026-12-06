@@ -600,6 +600,10 @@ export default function App() {
               await dataClient.deleteProfile(id);
               await refreshData();
             }}
+            onToggleProfileFreeze={async (id, frozen, reason) => {
+              await dataClient.toggleProfileFreeze(id, frozen, reason);
+              await refreshData();
+            }}
             onFlushDummyData={async () => {
               await dataClient.flushAllDummyData();
               await refreshData();

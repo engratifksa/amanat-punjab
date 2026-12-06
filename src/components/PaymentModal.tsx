@@ -547,7 +547,7 @@ export function PaymentModal({
                     ) : (
                       <div className="sm:col-span-2">
                         <SmartWhatsAppPhoneField
-                          label="WhatsApp / Mobile Number (Auto-Checks WhatsApp)"
+                          label="WhatsApp / Mobile Number (Worldwide — Auto-Checks WhatsApp)"
                           phone={donorPhoneRaw}
                           onPhoneChange={(val) => {
                             setDonorPhoneRaw(val);
@@ -556,6 +556,7 @@ export function PaymentModal({
                           whatsappPhone={donorWhatsApp}
                           onWhatsAppPhoneChange={setDonorWhatsApp}
                           gatewayConfig={whatsappGateway}
+                          allowInternational
                           compact
                         />
                       </div>

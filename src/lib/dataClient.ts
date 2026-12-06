@@ -2315,6 +2315,31 @@ export const dataClient = {
     });
   },
 
+  async toggleProfileFreeze(
+    profileId: string,
+    frozen: boolean,
+    reason?: string | null
+  ): Promise<void> {
+    await ensureLocalSeeded();
+    const cleanReason = frozen ? reason?.trim() || 'Revoked by Master Admin' : null;
+    if (supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          is_frozen: frozen,
+          frozen_reason: cleanReason,
+          ...(frozen ? { is_accredited_verifier: false } : {}),
+        })
+        .eq('id', profileId);
+      if (error) throw error;
+    }
+    await localDb.profiles.update(profileId, {
+      is_frozen: frozen,
+      frozen_reason: cleanReason,
+      ...(frozen ? { is_accredited_verifier: false } : {}),
+    });
+  },
+
   async deleteCampaign(id: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {

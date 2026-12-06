@@ -11,6 +11,23 @@ import { cn } from '@/lib/utils';
 
 type CheckState = 'idle' | 'checking' | 'available' | 'unavailable' | 'offline';
 
+const COUNTRY_CODES = [
+  { code: '92', label: 'PK +92', placeholder: '305-6299003' },
+  { code: '966', label: 'SA +966', placeholder: '532537626' },
+  { code: '971', label: 'AE +971', placeholder: '501234567' },
+  { code: '44', label: 'UK +44', placeholder: '7700900123' },
+  { code: '1', label: 'US/CA +1', placeholder: '4155550199' },
+  { code: '974', label: 'QA +974', placeholder: '55123456' },
+  { code: '965', label: 'KW +965', placeholder: '50123456' },
+  { code: '968', label: 'OM +968', placeholder: '91234567' },
+  { code: '973', label: 'BH +973', placeholder: '33123456' },
+  { code: '61', label: 'AU +61', placeholder: '412345678' },
+  { code: '49', label: 'DE +49', placeholder: '15123456789' },
+  { code: '90', label: 'TR +90', placeholder: '5321234567' },
+  { code: '60', label: 'MY +60', placeholder: '123456789' },
+  { code: 'other', label: 'Other (+)', placeholder: '+33612345678' },
+] as const;
+
 interface SmartWhatsAppPhoneFieldProps {
   label?: string;
   phone: string;
@@ -18,6 +35,7 @@ interface SmartWhatsAppPhoneFieldProps {
   whatsappPhone: string;
   onWhatsAppPhoneChange: (val: string) => void;
   gatewayConfig?: WhatsAppGatewayConfig;
+  allowInternational?: boolean;
   required?: boolean;
   placeholder?: string;
   compact?: boolean;
@@ -31,13 +49,27 @@ function formatPakPhone(raw: string): string {
   return digits;
 }
 
-function isCheckablePhone(raw: string): boolean {
-  const d = raw.replace(/\D/g, '');
-  return (d.startsWith('03') && d.length === 11) || (d.startsWith('923') && d.length === 12);
+function buildInternationalDigits(countryCode: string, localRaw: string): string {
+  const clean = localRaw.replace(/\D/g, '');
+  if (!clean) return '';
+  if (countryCode === 'other') return clean;
+  const trimmed = clean.replace(/^0+/, '');
+  if (trimmed.startsWith(countryCode) && trimmed.length >= countryCode.length + 7) {
+    return trimmed;
+  }
+  return `${countryCode}${trimmed}`;
+}
+
+function isCheckablePhone(digits: string, allowInternational: boolean): boolean {
+  const d = digits.replace(/\D/g, '');
+  if (!allowInternational) {
+    return (d.startsWith('03') && d.length === 11) || (d.startsWith('923') && d.length === 12);
+  }
+  return d.length >= 10 && d.length <= 15;
 }
 
 async function queryWhatsAppAvailability(
-  phoneRaw: string,
+  phoneDigits: string,
   gatewayConfig?: WhatsAppGatewayConfig
 ): Promise<CheckState> {
   const url = (gatewayConfig?.gatewayUrl || '').trim().replace(/\/+$/, '');
@@ -52,7 +84,7 @@ async function queryWhatsAppAvailability(
         'X-Amanat-WA-Key': key,
       },
       signal: AbortSignal.timeout(4500),
-      body: JSON.stringify({ phone: phoneRaw }),
+      body: JSON.stringify({ phone: phoneDigits }),
     });
     if (!res.ok) return 'offline';
     const data = (await res.json()) as { available?: boolean | null };
@@ -71,70 +103,119 @@ export function SmartWhatsAppPhoneField({
   whatsappPhone,
   onWhatsAppPhoneChange,
   gatewayConfig,
+  allowInternational = false,
   required = false,
-  placeholder = '0305-6299003',
+  placeholder,
   compact = false,
 }: SmartWhatsAppPhoneFieldProps) {
+  const [countryCode, setCountryCode] = useState<string>('92');
+  const [localInput, setLocalInput] = useState<string>(phone);
+  const [altCountryCode, setAltCountryCode] = useState<string>('92');
+  const [altLocalInput, setAltLocalInput] = useState<string>('');
   const [primaryStatus, setPrimaryStatus] = useState<CheckState>('idle');
   const [hasAltWhatsApp, setHasAltWhatsApp] = useState<'unknown' | 'yes' | 'no'>('unknown');
   const [altStatus, setAltStatus] = useState<CheckState>('idle');
   const lastCheckedPrimary = useRef<string>('');
   const lastCheckedAlt = useRef<string>('');
 
-  // Auto-check primary mobile number when 11-digit PK number is entered
+  const activeCountry =
+    COUNTRY_CODES.find((c) => c.code === countryCode) ?? COUNTRY_CODES[0];
+
+  const handlePrimaryInputChange = (val: string) => {
+    if (!allowInternational) {
+      const formatted = formatPakPhone(val);
+      setLocalInput(formatted);
+      onPhoneChange(formatted);
+      return;
+    }
+    const clean = countryCode === 'other' ? val.replace(/[^0-9+]/g, '').slice(0, 16) : val.replace(/\D/g, '').slice(0, 13);
+    setLocalInput(clean);
+    const fullDigits = buildInternationalDigits(countryCode, clean);
+    onPhoneChange(fullDigits ? `+${fullDigits}` : '');
+  };
+
+  const handleCountryChange = (nextCode: string) => {
+    setCountryCode(nextCode);
+    setPrimaryStatus('idle');
+    lastCheckedPrimary.current = '';
+    if (localInput.trim()) {
+      const fullDigits = buildInternationalDigits(nextCode, localInput);
+      onPhoneChange(fullDigits ? `+${fullDigits}` : '');
+    }
+  };
+
+  const handleAltInputChange = (val: string) => {
+    if (!allowInternational) {
+      const formatted = formatPakPhone(val);
+      setAltLocalInput(formatted);
+      onWhatsAppPhoneChange(formatted);
+      return;
+    }
+    const clean = altCountryCode === 'other' ? val.replace(/[^0-9+]/g, '').slice(0, 16) : val.replace(/\D/g, '').slice(0, 13);
+    setAltLocalInput(clean);
+    const fullDigits = buildInternationalDigits(altCountryCode, clean);
+    onWhatsAppPhoneChange(fullDigits ? `+${fullDigits}` : '');
+  };
+
+  // Auto-check primary mobile number
   useEffect(() => {
-    const clean = phone.replace(/\D/g, '');
-    if (!isCheckablePhone(clean)) {
+    const fullDigits = allowInternational
+      ? buildInternationalDigits(countryCode, localInput)
+      : phone.replace(/\D/g, '');
+    if (!isCheckablePhone(fullDigits, allowInternational)) {
       setPrimaryStatus('idle');
       lastCheckedPrimary.current = '';
       return;
     }
-    if (clean === lastCheckedPrimary.current) return;
+    if (fullDigits === lastCheckedPrimary.current) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       setPrimaryStatus('checking');
-      const result = await queryWhatsAppAvailability(clean, gatewayConfig);
+      const result = await queryWhatsAppAvailability(fullDigits, gatewayConfig);
       if (cancelled) return;
-      lastCheckedPrimary.current = clean;
+      lastCheckedPrimary.current = fullDigits;
       setPrimaryStatus(result);
+      const formattedOut = allowInternational ? `+${fullDigits}` : phone;
       if (result === 'available') {
-        onWhatsAppPhoneChange(phone);
+        onWhatsAppPhoneChange(formattedOut);
         setHasAltWhatsApp('unknown');
       } else if (result === 'offline' && !whatsappPhone) {
-        onWhatsAppPhoneChange(phone);
+        onWhatsAppPhoneChange(formattedOut);
       }
-    }, 400);
+    }, 450);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone, gatewayConfig?.enabled, gatewayConfig?.gatewayUrl]);
+  }, [phone, localInput, countryCode, allowInternational, gatewayConfig?.enabled, gatewayConfig?.gatewayUrl]);
 
   // Auto-check alternate WhatsApp number if user answered "Yes"
   useEffect(() => {
     if (hasAltWhatsApp !== 'yes') return;
-    const clean = whatsappPhone.replace(/\D/g, '');
-    if (!isCheckablePhone(clean)) {
+    const fullDigits = allowInternational
+      ? buildInternationalDigits(altCountryCode, altLocalInput)
+      : whatsappPhone.replace(/\D/g, '');
+    if (!isCheckablePhone(fullDigits, allowInternational)) {
       setAltStatus('idle');
       lastCheckedAlt.current = '';
       return;
     }
-    if (clean === lastCheckedAlt.current) return;
+    if (fullDigits === lastCheckedAlt.current) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       setAltStatus('checking');
-      const result = await queryWhatsAppAvailability(clean, gatewayConfig);
+      const result = await queryWhatsAppAvailability(fullDigits, gatewayConfig);
       if (cancelled) return;
-      lastCheckedAlt.current = clean;
+      lastCheckedAlt.current = fullDigits;
       setAltStatus(result);
-    }, 400);
+    }, 450);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [whatsappPhone, hasAltWhatsApp, gatewayConfig?.enabled, gatewayConfig?.gatewayUrl]);
+  }, [whatsappPhone, altLocalInput, altCountryCode, hasAltWhatsApp, allowInternational, gatewayConfig?.enabled, gatewayConfig?.gatewayUrl]);
 
   return (
     <div className="space-y-2">
@@ -166,7 +247,7 @@ export function SmartWhatsAppPhoneField({
         </div>
       )}
 
-      {/* Modern Flag + +92 Input Box */}
+      {/* Modern Country Code + Phone Input Box */}
       <div
         className={cn(
           'flex items-center overflow-hidden rounded-xl border bg-white transition-all focus-within:ring-2',
@@ -177,16 +258,33 @@ export function SmartWhatsAppPhoneField({
             : 'border-slate-200 focus-within:border-emerald-700 focus-within:ring-emerald-700/15'
         )}
       >
-        <div className="flex items-center gap-1.5 border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-extrabold text-slate-700 shrink-0 select-none">
-          <span>🇵🇰</span>
-          <span className="font-mono">+92</span>
-        </div>
+        {allowInternational ? (
+          <select
+            value={countryCode}
+            onChange={(e) => handleCountryChange(e.target.value)}
+            aria-label="Country code"
+            className="border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 font-mono text-xs font-extrabold text-slate-700 focus:outline-none shrink-0"
+          >
+            {COUNTRY_CODES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="flex items-center gap-1.5 border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-extrabold text-slate-700 shrink-0 select-none">
+            <span>🇵🇰</span>
+            <span className="font-mono">+92</span>
+          </div>
+        )}
         <input
           type="tel"
           required={required}
-          value={phone}
-          onChange={(e) => onPhoneChange(formatPakPhone(e.target.value))}
-          placeholder={placeholder}
+          value={allowInternational ? localInput : phone}
+          onChange={(e) => handlePrimaryInputChange(e.target.value)}
+          placeholder={
+            placeholder || (allowInternational ? activeCountry.placeholder : '0305-6299003')
+          }
           className={cn(
             'w-full bg-transparent px-3 font-mono text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none',
             compact ? 'py-2 text-xs' : 'py-2.5'
@@ -223,6 +321,7 @@ export function SmartWhatsAppPhoneField({
                 type="button"
                 onClick={() => {
                   setHasAltWhatsApp('no');
+                  setAltLocalInput('');
                   onWhatsAppPhoneChange('');
                 }}
                 className={cn(
@@ -269,14 +368,32 @@ export function SmartWhatsAppPhoneField({
                     : 'border-emerald-300'
                 )}
               >
-                <span className="border-r border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-extrabold text-slate-700">
-                  🇵🇰 +92
-                </span>
+                {allowInternational ? (
+                  <select
+                    value={altCountryCode}
+                    onChange={(e) => {
+                      setAltCountryCode(e.target.value);
+                      setAltStatus('idle');
+                      lastCheckedAlt.current = '';
+                    }}
+                    className="border-r border-slate-200 bg-slate-50 px-2 py-2 font-mono text-xs font-extrabold text-slate-700 focus:outline-none"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="border-r border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-extrabold text-slate-700">
+                    🇵🇰 +92
+                  </span>
+                )}
                 <input
                   type="tel"
-                  value={whatsappPhone}
-                  onChange={(e) => onWhatsAppPhoneChange(formatPakPhone(e.target.value))}
-                  placeholder="03XX-XXXXXXX"
+                  value={allowInternational ? altLocalInput : whatsappPhone}
+                  onChange={(e) => handleAltInputChange(e.target.value)}
+                  placeholder={allowInternational ? 'Phone without leading 0' : '03XX-XXXXXXX'}
                   className="w-full bg-transparent px-3 py-2 font-mono text-xs font-semibold text-slate-900 focus:outline-none"
                 />
               </div>

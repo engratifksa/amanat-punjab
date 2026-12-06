@@ -390,15 +390,20 @@ export function UserAuthModal({
                 </div>
               </div>
 
-              {/* Smart Live WhatsApp Auto-Detecting Phone Field */}
+              {/* Smart Live WhatsApp Auto-Detecting Phone Field (Worldwide for Donors, PK +92 for Beneficiaries) */}
               {otpStep === 'idle' && (
                 <SmartWhatsAppPhoneField
-                  label="Mobile Number (Auto-Checks WhatsApp for Instant Alerts)"
+                  label={
+                    role === 'donor'
+                      ? 'Mobile Number (Worldwide — Auto-Checks WhatsApp)'
+                      : 'Mobile Number (Pakistan — Auto-Checks WhatsApp)'
+                  }
                   phone={phone}
                   onPhoneChange={setPhone}
                   whatsappPhone={whatsappPhone}
                   onWhatsAppPhoneChange={setWhatsappPhone}
                   gatewayConfig={whatsappGateway}
+                  allowInternational={role === 'donor'}
                 />
               )}
 

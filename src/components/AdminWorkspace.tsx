@@ -32,6 +32,7 @@ import {
   FileSpreadsheet,
   Eye,
   ExternalLink,
+  Users,
 } from 'lucide-react';
 import { VolunteerPostModal } from './VolunteerPostModal';
 import { TelegramGuideModal } from './TelegramGuideModal';
@@ -39,6 +40,7 @@ import { BoardOfficersTab } from './BoardOfficersTab';
 import { BankReconcileModal } from './BankReconcileModal';
 import { AdminUniversalSearch } from './AdminUniversalSearch';
 import { AdminWhatsAppGatewayCard } from './AdminWhatsAppGatewayCard';
+import { AdminUsersDirectoryTab } from './AdminUsersDirectoryTab';
 import {
   parseAndVerifyBackupJson,
   triggerBackupDownload,
@@ -184,6 +186,7 @@ interface AdminWorkspaceProps {
   onDeleteCase: (id: string) => Promise<void>;
   onDeleteDonation: (id: string) => Promise<void>;
   onDeleteProfile: (id: string) => Promise<void>;
+  onToggleProfileFreeze: (id: string, frozen: boolean, reason?: string) => Promise<void>;
   onFlushDummyData: () => Promise<void>;
   onSetAppMode: (mode: AppDataMode) => Promise<void>;
   onReseedTrainingData: () => Promise<void>;
@@ -231,6 +234,7 @@ export function AdminWorkspace({
   onDeleteCase,
   onDeleteDonation,
   onDeleteProfile,
+  onToggleProfileFreeze,
   onFlushDummyData,
   onSetAppMode,
   onReseedTrainingData,
@@ -258,7 +262,7 @@ export function AdminWorkspace({
     Boolean(activeOfficer.max_approval_pkr) &&
     amountPkr > (activeOfficer.max_approval_pkr ?? Infinity);
 
-  const [tab, setTab] = useState<'crowdfunding' | 'audit' | 'officers' | 'settings'>(
+  const [tab, setTab] = useState<'crowdfunding' | 'audit' | 'users' | 'officers' | 'settings'>(
     isMasterAdmin ? 'crowdfunding' : 'audit'
   );
   const [donationFilter, setDonationFilter] = useState<'all' | 'quarantined' | DonationStatus>('all');
@@ -667,6 +671,21 @@ export function AdminWorkspace({
           >
             Individual Cases &amp; Donations ({scopedCases.length} / {scopedDonations.length})
           </button>
+          {isMasterAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('users')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all',
+                tab === 'users'
+                  ? 'bg-gold-500 text-white shadow-gold'
+                  : 'text-emerald-100 hover:bg-white/10'
+              )}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Users &amp; Subscribers ({profiles.length})</span>
+            </button>
+          )}
           {isMasterAdmin && (
             <button
               type="button"
@@ -2311,6 +2330,17 @@ export function AdminWorkspace({
             </Card>
           </div>
         </div>
+      ) : tab === 'users' && isMasterAdmin ? (
+        <AdminUsersDirectoryTab
+          profiles={profiles}
+          donations={donations}
+          cases={cases}
+          onToggleFreeze={onToggleProfileFreeze}
+          onDeleteProfile={onDeleteProfile}
+          onLogAudit={onLogAudit}
+          actorName={adminSession.actorName}
+          onNotice={setNotice}
+        />
       ) : tab === 'officers' && isMasterAdmin ? (
         <BoardOfficersTab
           officers={officers}
