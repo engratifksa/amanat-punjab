@@ -3,10 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   Bell,
   CheckCheck,
+  Loader2,
   Mail,
   MessageCircle,
   Send,
   Smartphone,
+  Trash2,
   X,
   Eye,
   BellRing,
@@ -15,22 +17,44 @@ import type { NotificationRecord, UserRole } from '@/types/amanat';
 import { Badge, Button } from './ui/primitives';
 import { cn } from '@/lib/utils';
 
+const GUEST_DISMISSED_KEY = 'amanat_guest_dismissed_notifs_v1';
+
+function loadGuestDismissed(): string[] {
+  try {
+    const raw = localStorage.getItem(GUEST_DISMISSED_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface NotificationBellProps {
   notifications: NotificationRecord[];
   activeRole: UserRole;
   language: 'en' | 'ur';
+  currentUserEmail?: string | null;
+  isAdmin?: boolean;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
+  onClearOne: (id: string) => Promise<void>;
+  onClearAll: () => Promise<void>;
 }
 
 export function NotificationBell({
   notifications,
   activeRole,
   language,
+  currentUserEmail,
+  isAdmin = false,
   onMarkRead,
   onMarkAllRead,
+  onClearOne,
+  onClearAll,
 }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearingId, setClearingId] = useState<string | null>(null);
+  const [guestDismissed, setGuestDismissed] = useState<string[]>(() => loadGuestDismissed());
   const [previewItem, setPreviewItem] = useState<NotificationRecord | null>(null);
   const [previewTab, setPreviewTab] = useState<'email' | 'telegram'>('email');
   const [pushPerm, setPushPerm] = useState<string>(() =>
@@ -51,13 +75,55 @@ export function NotificationBell({
     return () => window.removeEventListener('keydown', onKey);
   }, [previewItem, open]);
 
+  const userEmailLower = currentUserEmail?.trim().toLowerCase() || '';
+
+  const isReadForUser = (n: NotificationRecord): boolean => {
+    if (isAdmin) return Boolean(n.read);
+    if (userEmailLower && Array.isArray(n.read_by_emails)) {
+      return n.read_by_emails.some((e) => e.toLowerCase() === userEmailLower);
+    }
+    return Boolean(n.read);
+  };
+
   const visible = notifications.filter((n) => {
-    if (activeRole === 'admin' || activeRole === 'verifier') return true;
+    if (!isAdmin && !userEmailLower && guestDismissed.includes(n.id)) return false;
+    if (isAdmin || activeRole === 'admin' || activeRole === 'verifier') return true;
     if (activeRole === 'donor') return n.audience === 'donor' || n.audience === 'both';
     return n.audience === 'beneficiary' || n.audience === 'both';
   });
 
-  const unreadCount = visible.filter((n) => !n.read).length;
+  const unreadCount = visible.filter((n) => !isReadForUser(n)).length;
+
+  const handleClearOne = async (id: string) => {
+    setClearingId(id);
+    try {
+      if (!isAdmin && !userEmailLower) {
+        const next = Array.from(new Set([...guestDismissed, id]));
+        setGuestDismissed(next);
+        localStorage.setItem(GUEST_DISMISSED_KEY, JSON.stringify(next));
+      } else {
+        await onClearOne(id);
+      }
+    } finally {
+      setClearingId(null);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (visible.length === 0) return;
+    setClearing(true);
+    try {
+      if (!isAdmin && !userEmailLower) {
+        const next = Array.from(new Set([...guestDismissed, ...visible.map((n) => n.id)]));
+        setGuestDismissed(next);
+        localStorage.setItem(GUEST_DISMISSED_KEY, JSON.stringify(next));
+      } else {
+        await onClearAll();
+      }
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const handleRequestPush = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -98,9 +164,11 @@ export function NotificationBell({
             >
               <div className="flex items-center justify-between gap-2 bg-emerald-950 px-4 py-3 text-white shrink-0">
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold truncate">Amanat 3-Channel Updates</p>
+                  <p className="text-xs font-extrabold truncate">
+                    {language === 'ur' ? 'امانت 4-چینل اپڈیٹس' : 'Amanat 4-Channel Updates'}
+                  </p>
                   <p className="text-[10px] text-emerald-200 truncate">
-                    App · Email (notifications@amanatpunjab.org) · Telegram
+                    App · Email · Telegram · WhatsApp
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -111,7 +179,27 @@ export function NotificationBell({
                       className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[10px] font-bold hover:bg-white/20"
                     >
                       <CheckCheck className="h-3 w-3" />
-                      <span>Read all</span>
+                      <span>{language === 'ur' ? 'سب پڑھیں' : 'Read all'}</span>
+                    </button>
+                  )}
+                  {visible.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={clearing}
+                      onClick={handleClearAll}
+                      title={
+                        isAdmin
+                          ? 'Clear all notifications from database'
+                          : 'Clear all your notifications & free database space'
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-500/25 border border-rose-300/30 px-2 py-1 text-[10px] font-bold text-rose-100 hover:bg-rose-500/40 disabled:opacity-50"
+                    >
+                      {clearing ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3 w-3" />
+                      )}
+                      <span>{language === 'ur' ? 'صاف کریں' : 'Clear all'}</span>
                     </button>
                   )}
                   <button
@@ -150,7 +238,7 @@ export function NotificationBell({
                       key={n.id}
                       className={cn(
                         'p-3.5 transition-colors hover:bg-emerald-50/40',
-                        !n.read && 'bg-amber-50/40'
+                        !isReadForUser(n) && 'bg-amber-50/40'
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -164,12 +252,28 @@ export function NotificationBell({
                             </Badge>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {new Date(n.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(n.created_at).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={clearingId === n.id}
+                            onClick={() => handleClearOne(n.id)}
+                            aria-label="Clear notification"
+                            title="Clear this notification"
+                            className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
+                          >
+                            {clearingId === n.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <X className="h-3 w-3" />
+                            )}
+                          </button>
+                        </div>
                       </div>
 
                       <p className="mt-1 text-xs font-extrabold text-emerald-950 leading-snug">

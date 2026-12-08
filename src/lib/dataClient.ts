@@ -635,7 +635,7 @@ export const dataClient = {
         supabase.from('public_donations').select('*').order('created_at', { ascending: false }),
         supabase.from('public_app_settings').select('*').eq('id', 'global').maybeSingle(),
         supabase
-          .from('notifications')
+          .from('public_notifications')
           .select('*')
           .order('created_at', { ascending: false })
           .limit(40),
@@ -656,7 +656,7 @@ export const dataClient = {
       let allCases = (casesRes.data ?? []) as WelfareCase[];
       const allVerifications = (verRes.data ?? []) as FieldVerification[];
       let allDonations = (donRes.data ?? []) as Donation[];
-      const allNotifications = (notifRes.data ?? []) as Array<
+      let allNotifications = (notifRes.data ?? []) as Array<
         NotificationRecord & { is_demo?: boolean }
       >;
       let officers: AdminOfficer[] = [];
@@ -672,6 +672,7 @@ export const dataClient = {
             donations: Donation[];
             officers: AdminOfficer[];
             auditLogs: AdminAuditLog[];
+            notifications?: Array<NotificationRecord & { is_demo?: boolean }>;
             settings: AppSettings | null;
           }>({ action: 'load-admin-bundle' }, true);
           allProfiles = bundle.profiles ?? allProfiles;
@@ -679,6 +680,9 @@ export const dataClient = {
           allDonations = bundle.donations ?? allDonations;
           officers = bundle.officers ?? [];
           auditLogs = bundle.auditLogs ?? [];
+          if (bundle.notifications) {
+            allNotifications = bundle.notifications;
+          }
           if (bundle.settings) {
             settings = { ...bundle.settings, app_mode: activeMode };
           }
@@ -686,7 +690,7 @@ export const dataClient = {
           // Token expired or invalid — gracefully stay on sanitized public views
         }
       } else if (userSession?.email || userSession?.profile_id) {
-        // Scoped User Overlay (ONLY this user's own profile, own cases, own donations, & assigned verifier visits)
+        // Scoped User Overlay (ONLY this user's own profile, own cases, own donations, assigned visits & personal notifications)
         try {
           const ctx = await callAdminGateway<{
             ok: boolean;
@@ -694,6 +698,7 @@ export const dataClient = {
             ownCases: WelfareCase[];
             assignedCases: WelfareCase[];
             ownDonations: Donation[];
+            userNotifications?: Array<NotificationRecord & { is_demo?: boolean }>;
           }>({
             action: 'load-user-context',
             email: userSession.email,
@@ -714,6 +719,9 @@ export const dataClient = {
           if (ctx.ownDonations && ctx.ownDonations.length > 0) {
             const byId = new Map(ctx.ownDonations.map((d) => [d.id, d]));
             allDonations = allDonations.map((d) => byId.get(d.id) ?? d);
+          }
+          if (ctx.userNotifications) {
+            allNotifications = ctx.userNotifications;
           }
         } catch {
           // Non-blocking fallback to public views
@@ -770,25 +778,87 @@ export const dataClient = {
     };
   },
 
-  async markNotificationRead(id: string): Promise<void> {
+  async markNotificationRead(id: string, userEmail?: string | null): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      await supabase.from('notifications').update({ read: true }).eq('id', id);
+      if (getAdminToken()) {
+        await adminDb({ op: 'update', table: 'notifications', id, data: { read: true } }).catch(
+          () => {}
+        );
+      } else if (userEmail) {
+        await callAdminGateway({
+          action: 'mark-user-notifications-read',
+          email: userEmail,
+          notificationId: id,
+        }).catch(() => {});
+      }
       return;
     }
     await localDb.notifications.update(id, { read: true });
   },
 
-  async markAllNotificationsRead(): Promise<void> {
+  async markAllNotificationsRead(userEmail?: string | null): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      await supabase.from('notifications').update({ read: true }).eq('read', false);
+      if (getAdminToken()) {
+        await adminDb({
+          op: 'update',
+          table: 'notifications',
+          match: { read: false },
+          data: { read: true },
+        }).catch(() => {});
+      } else if (userEmail) {
+        await callAdminGateway({
+          action: 'mark-user-notifications-read',
+          email: userEmail,
+        }).catch(() => {});
+      }
       return;
     }
     const unread = await localDb.notifications.filter((n) => !n.read).toArray();
     for (const item of unread) {
       await localDb.notifications.update(item.id, { read: true });
     }
+  },
+
+  async clearNotifications(options: {
+    userEmail?: string | null;
+    notificationId?: string;
+    isAdmin?: boolean;
+  }): Promise<{ deletedCount: number; dismissedCount: number }> {
+    await ensureLocalSeeded();
+    if (supabase) {
+      if (options.isAdmin && getAdminToken()) {
+        if (options.notificationId) {
+          await adminDb({ op: 'delete', table: 'notifications', id: options.notificationId });
+          return { deletedCount: 1, dismissedCount: 0 };
+        }
+        await adminDb({ op: 'clear_all', table: 'notifications' });
+        return { deletedCount: 1, dismissedCount: 0 };
+      }
+      if (options.userEmail) {
+        const res = await callAdminGateway<{
+          ok: boolean;
+          deletedCount?: number;
+          dismissedCount?: number;
+        }>({
+          action: 'clear-user-notifications',
+          email: options.userEmail,
+          notificationId: options.notificationId,
+        });
+        return {
+          deletedCount: res.deletedCount ?? 0,
+          dismissedCount: res.dismissedCount ?? 0,
+        };
+      }
+      return { deletedCount: 0, dismissedCount: 0 };
+    }
+    if (options.notificationId) {
+      await localDb.notifications.delete(options.notificationId);
+      return { deletedCount: 1, dismissedCount: 0 };
+    }
+    await localDb.notifications.clear();
+    return { deletedCount: 1, dismissedCount: 0 };
   },
 
   async sendTestMilestoneNotification(): Promise<NotificationRecord> {

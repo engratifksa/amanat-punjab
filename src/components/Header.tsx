@@ -20,6 +20,8 @@ interface HeaderProps {
   notifications: NotificationRecord[];
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
+  onClearNotification: (id: string) => Promise<void>;
+  onClearAllNotifications: () => Promise<void>;
   currentUser: AuthUserSession | null;
   onOpenUserAuth: (role?: 'donor' | 'beneficiary' | 'verifier') => void;
   onSignOutUser: () => void;
@@ -42,6 +44,8 @@ export function Header({
   notifications,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
+  onClearNotification,
+  onClearAllNotifications,
   currentUser,
   onOpenUserAuth,
   onSignOutUser,
@@ -162,8 +166,12 @@ export function Header({
             notifications={notifications}
             activeRole={activeRole}
             language={language}
+            currentUserEmail={currentUser?.email ?? null}
+            isAdmin={isAdminAuthenticated && activeRole === 'admin'}
             onMarkRead={onMarkNotificationRead}
             onMarkAllRead={onMarkAllNotificationsRead}
+            onClearOne={onClearNotification}
+            onClearAll={onClearAllNotifications}
           />
 
           <button

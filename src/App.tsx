@@ -416,11 +416,26 @@ export default function App() {
         dataMode={dataClient.mode}
         notifications={notifications}
         onMarkNotificationRead={async (id) => {
-          await dataClient.markNotificationRead(id);
+          await dataClient.markNotificationRead(id, currentUser?.email ?? null);
           await refreshData();
         }}
         onMarkAllNotificationsRead={async () => {
-          await dataClient.markAllNotificationsRead();
+          await dataClient.markAllNotificationsRead(currentUser?.email ?? null);
+          await refreshData();
+        }}
+        onClearNotification={async (id) => {
+          await dataClient.clearNotifications({
+            userEmail: currentUser?.email ?? null,
+            notificationId: id,
+            isAdmin: isAdminAuthenticated && activeRole === 'admin',
+          });
+          await refreshData();
+        }}
+        onClearAllNotifications={async () => {
+          await dataClient.clearNotifications({
+            userEmail: currentUser?.email ?? null,
+            isAdmin: isAdminAuthenticated && activeRole === 'admin',
+          });
           await refreshData();
         }}
         currentUser={currentUser}

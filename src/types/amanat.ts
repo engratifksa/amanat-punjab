@@ -389,4 +389,6 @@ export interface NotificationRecord {
   };
   read: boolean;
   created_at: string;
+  dismissed_by_emails?: string[];
+  read_by_emails?: string[];
 }

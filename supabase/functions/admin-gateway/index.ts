@@ -454,12 +454,43 @@ Deno.serve(async (req: Request) => {
         if (vCases) assignedCases.push(...(vCases as Record<string, unknown>[]));
       }
 
+      // Scoped Per-User Notifications (only personal alerts for THIS email + non-dismissed public broadcasts)
+      let userNotifications: Record<string, unknown>[] = [];
+      const { data: notifRows } = await sb
+        .from('notifications')
+        .select('*')
+        .eq('is_demo', wantDemo)
+        .order('created_at', { ascending: false })
+        .limit(80);
+      if (notifRows) {
+        const PUBLIC_EVENTS = new Set(['campaign_created', 'funding_milestone']);
+        userNotifications = (notifRows as Array<Record<string, unknown>>)
+          .filter((n) => {
+            const dismissed = ((n.dismissed_by_emails ?? []) as string[]).map((e) =>
+              String(e).toLowerCase()
+            );
+            if (resolvedEmail && dismissed.includes(resolvedEmail)) return false;
+            const recipients = ((n.recipient_emails ?? []) as string[]).map((e) =>
+              String(e).toLowerCase()
+            );
+            if (resolvedEmail && recipients.includes(resolvedEmail)) return true;
+            return PUBLIC_EVENTS.has(String(n.event_type || ''));
+          })
+          .map((n) => ({
+            ...n,
+            // Never leak other users' emails in the notification payload
+            recipient_emails: resolvedEmail ? [resolvedEmail] : [],
+            recipient_telegram_ids: [],
+          }));
+      }
+
       return jsonResponse({
         ok: true,
         profile,
         ownCases,
         assignedCases,
         ownDonations,
+        userNotifications,
       });
     }
 
@@ -827,6 +858,90 @@ Deno.serve(async (req: Request) => {
     }
 
     // =========================================================================
+    // 8d. PER-USER CLEAR & MARK-READ NOTIFICATIONS (Reclaims DB space!)
+    // =========================================================================
+    if (action === 'clear-user-notifications') {
+      const email = String(body.email || '').trim().toLowerCase();
+      const notificationId = String(body.notificationId || '').trim();
+      if (!email) {
+        return jsonResponse({ ok: false, error: 'Email required to clear user notifications.' }, 400);
+      }
+
+      const SYSTEM_EMAILS = new Set([
+        'notifications@amanatpunjab.org',
+        'support@amanatpunjab.org',
+        'support.amanat@gmail.com',
+      ]);
+      const PUBLIC_EVENTS = new Set(['campaign_created', 'funding_milestone']);
+
+      let q = sb.from('notifications').select('id, event_type, recipient_emails, dismissed_by_emails');
+      if (notificationId) q = q.eq('id', notificationId);
+      const { data: rows } = await q;
+
+      let deletedCount = 0;
+      let dismissedCount = 0;
+
+      for (const n of (rows ?? []) as Array<{
+        id: string;
+        event_type: string;
+        recipient_emails?: string[] | null;
+        dismissed_by_emails?: string[] | null;
+      }>) {
+        const recipients = (n.recipient_emails ?? []).map((e) => String(e).trim().toLowerCase());
+        const dismissed = (n.dismissed_by_emails ?? []).map((e) => String(e).trim().toLowerCase());
+        const isPublic = PUBLIC_EVENTS.has(n.event_type);
+        const isForUser = recipients.includes(email);
+
+        if (!isForUser && !isPublic) continue;
+        if (dismissed.includes(email) && !isForUser) continue;
+
+        const remainingNonSystem = recipients.filter(
+          (e) => e !== email && !SYSTEM_EMAILS.has(e)
+        );
+
+        // If this is a personal notification with NO other users left, permanently DELETE from Postgres to reclaim DB space!
+        if (!isPublic && remainingNonSystem.length === 0) {
+          await sb.from('notifications').delete().eq('id', n.id);
+          deletedCount += 1;
+        } else {
+          const nextDismissed = Array.from(new Set([...dismissed, email]));
+          const nextRecipients = recipients.filter((e) => e !== email);
+          await sb
+            .from('notifications')
+            .update({
+              dismissed_by_emails: nextDismissed,
+              recipient_emails: nextRecipients,
+            })
+            .eq('id', n.id);
+          dismissedCount += 1;
+        }
+      }
+
+      return jsonResponse({ ok: true, deletedCount, dismissedCount });
+    }
+
+    if (action === 'mark-user-notifications-read') {
+      const email = String(body.email || '').trim().toLowerCase();
+      const notificationId = String(body.notificationId || '').trim();
+      if (!email) {
+        return jsonResponse({ ok: true });
+      }
+      let q = sb.from('notifications').select('id, read_by_emails');
+      if (notificationId) q = q.eq('id', notificationId);
+      const { data: rows } = await q;
+      for (const n of (rows ?? []) as Array<{ id: string; read_by_emails?: string[] | null }>) {
+        const readBy = (n.read_by_emails ?? []).map((e) => String(e).trim().toLowerCase());
+        if (!readBy.includes(email)) {
+          await sb
+            .from('notifications')
+            .update({ read_by_emails: [...readBy, email] })
+            .eq('id', n.id);
+        }
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    // =========================================================================
     // 9. PRIVILEGED ADMIN / OFFICER ROUTES (Requires valid HMAC Admin Token!)
     // =========================================================================
     const adminToken = req.headers.get('x-amanat-admin-token');
@@ -840,7 +955,7 @@ Deno.serve(async (req: Request) => {
 
     // 9a. Load full Admin Bundle (with confidential PII + masked server secrets)
     if (action === 'load-admin-bundle') {
-      const [profilesRes, casesRes, donRes, settingsRes, officersRes, auditRes] =
+      const [profilesRes, casesRes, donRes, settingsRes, officersRes, auditRes, notifRes] =
         await Promise.all([
           sb.from('profiles').select('*'),
           sb.from('cases').select('*').order('created_at', { ascending: false }),
@@ -852,6 +967,11 @@ Deno.serve(async (req: Request) => {
             .select('*')
             .order('created_at', { ascending: false })
             .limit(150),
+          sb
+            .from('notifications')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(60),
         ]);
 
       const safeOfficers = ((officersRes.data ?? []) as Array<Record<string, unknown>>).map(
@@ -865,6 +985,7 @@ Deno.serve(async (req: Request) => {
         donations: donRes.data ?? [],
         officers: safeOfficers,
         auditLogs: auditRes.data ?? [],
+        notifications: notifRes.data ?? [],
         settings: settingsRes.data
           ? sanitizeSettingsForAdmin(settingsRes.data as Record<string, unknown>)
           : null,
@@ -1010,8 +1131,8 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ ok: true });
       }
 
-      if (op === 'clear_all' && table === 'admin_audit_logs') {
-        const { error } = await sb.from('admin_audit_logs').delete().neq('id', '');
+      if (op === 'clear_all' && (table === 'admin_audit_logs' || table === 'notifications')) {
+        const { error } = await sb.from(table).delete().neq('id', '');
         if (error) return jsonResponse({ ok: false, error: error.message }, 500);
         return jsonResponse({ ok: true });
       }
