@@ -16,6 +16,7 @@ import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 import { formatCnicInput, formatPKR } from '@/lib/utils';
 import { exportAuditLogsCsv } from '@/lib/csvExport';
 import { Badge, Button, Card, Input, Select } from './ui/primitives';
+import { adminAlert, adminConfirm, adminPrompt } from './AdminActionDialog';
 import { TelegramGuideModal } from './TelegramGuideModal';
 
 interface BoardOfficersTabProps {
@@ -376,9 +377,10 @@ export function BoardOfficersTab({
                       variant="outline"
                       size="sm"
                       onClick={async () => {
-                        const nextTg = window.prompt(
+                        const nextTg = await adminPrompt(
                           `Enter Telegram Chat ID for @${off.username} (leave blank to clear):`,
-                          off.telegram_chat_id ?? ''
+                          off.telegram_chat_id ?? '',
+                          { title: 'Board Officer Telegram ID', confirmLabel: 'Save Telegram ID' }
                         );
                         if (nextTg === null) return;
                         const cleanTg = nextTg.replace(/\D/g, '') || null;
@@ -403,12 +405,22 @@ export function BoardOfficersTab({
                       variant="outline"
                       size="sm"
                       onClick={async () => {
-                        const nextPw = window.prompt(
-                          `Enter new password for Board Officer @${off.username} (min 6 chars):`
+                        const nextPw = await adminPrompt(
+                          `Enter new password for Board Officer @${off.username} (min 6 chars):`,
+                          '',
+                          {
+                            title: 'Reset Officer Password',
+                            confirmLabel: 'Reset Password',
+                            variant: 'warning',
+                            inputType: 'password',
+                          }
                         );
                         if (!nextPw) return;
                         if (nextPw.trim().length < 6) {
-                          window.alert('Password must be at least 6 characters.');
+                          await adminAlert('Password must be at least 6 characters.', {
+                            title: 'Password Too Short',
+                            variant: 'warning',
+                          });
                           return;
                         }
                         await onResetOfficerPassword(off.id, nextPw.trim());
@@ -458,9 +470,10 @@ export function BoardOfficersTab({
                       title={`Permanently delete @${off.username}`}
                       onClick={async () => {
                         if (
-                          !window.confirm(
-                            `Permanently delete Board Officer ${off.full_name} (@${off.username}) from the backend database?`
-                          )
+                          !(await adminConfirm(
+                            `Permanently delete Board Officer ${off.full_name} (@${off.username}) from the backend database?`,
+                            { title: 'Delete Board Officer', confirmLabel: 'Delete Permanently', variant: 'danger' }
+                          ))
                         )
                           return;
                         try {
@@ -508,9 +521,10 @@ export function BoardOfficersTab({
                 disabled={auditLogs.length === 0 || clearingAudit}
                 onClick={async () => {
                   if (
-                    !window.confirm(
-                      `Permanently clear all ${auditLogs.length} audit log entries from the backend database? Consider exporting CSV first.`
-                    )
+                    !(await adminConfirm(
+                      `Permanently clear all ${auditLogs.length} audit log entries from the backend database? Consider exporting CSV first.`,
+                      { title: 'Clear Audit Logs', confirmLabel: 'Yes, Clear All Logs', variant: 'danger' }
+                    ))
                   )
                     return;
                   setClearingAudit(true);

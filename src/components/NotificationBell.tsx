@@ -4,6 +4,7 @@ import {
   Bell,
   CheckCheck,
   Mail,
+  MessageCircle,
   Send,
   Smartphone,
   X,
@@ -190,6 +191,23 @@ export function NotificationBell({
                           <span className="inline-flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-0.5 text-sky-900">
                             <Send className="h-2.5 w-2.5" />{' '}
                             {n.channels_status.telegram === 'delivered' ? 'TG ✓' : 'Telegram'}
+                          </span>
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5',
+                              n.channels_status.whatsapp === 'delivered'
+                                ? 'bg-green-100 text-green-900'
+                                : n.channels_status.whatsapp === 'failed'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-slate-100 text-slate-600'
+                            )}
+                          >
+                            <MessageCircle className="h-2.5 w-2.5" />{' '}
+                            {n.channels_status.whatsapp === 'delivered'
+                              ? 'WA ✓'
+                              : n.channels_status.whatsapp === 'failed'
+                              ? 'WA ✕'
+                              : 'WA'}
                           </span>
                         </div>
 

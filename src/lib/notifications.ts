@@ -204,6 +204,7 @@ export function createNotificationRecord(
       app: 'delivered',
       email: uniqueEmails.length > 0 ? 'preview' : 'preview',
       telegram: uniqueTg.length > 0 ? 'preview' : 'preview',
+      whatsapp: 'preview',
     },
     read: false,
     created_at: new Date().toISOString(),
@@ -244,6 +245,7 @@ export async function dispatchMultiChannelNotification(
     app: 'delivered',
     email: 'preview',
     telegram: 'preview',
+    whatsapp: 'preview',
   };
 
   // 1. Native Browser / PWA Notification (when permission granted)
@@ -297,12 +299,14 @@ export async function dispatchMultiChannelNotification(
       });
       if (res.ok) {
         const json = (await res.json().catch(() => ({}))) as {
-          results?: { email?: string; telegram?: string };
+          results?: { email?: string; telegram?: string; whatsapp?: string };
         };
         if (json.results?.email === 'delivered') status.email = 'delivered';
         else if (record.recipient_emails.length > 0 && json.results?.email === 'failed') status.email = 'failed';
         if (json.results?.telegram === 'delivered') status.telegram = 'delivered';
         else if (record.recipient_telegram_ids.length > 0 && json.results?.telegram === 'failed') status.telegram = 'failed';
+        if (json.results?.whatsapp === 'delivered') status.whatsapp = 'delivered';
+        else if (json.results?.whatsapp === 'failed') status.whatsapp = 'failed';
       } else if (record.recipient_emails.length > 0) {
         status.email = 'failed';
       }

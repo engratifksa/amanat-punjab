@@ -415,7 +415,9 @@ export default function App() {
         )}
         {matchedUserProfile?.is_frozen && activeRole !== 'admin' && (
           <div className="bg-rose-700 text-white px-4 py-2.5 text-center text-xs font-extrabold shadow-sm">
-            Account Suspended / Revoked: {matchedUserProfile.frozen_reason || 'Your account has been paused by the Amanat Governance Board.'} · Contact support@amanatpunjab.org for review.
+            {language === 'ur'
+              ? `آپ کا اکاؤنٹ عارضی طور پر معطل ہے: ${matchedUserProfile.frozen_reason || 'امانت گورننس بورڈ کی جانب سے معطل کیا گیا۔'} · رابطہ: support@amanatpunjab.org`
+              : `Account Suspended / Revoked: ${matchedUserProfile.frozen_reason || 'Your account has been paused by the Amanat Governance Board.'} · Contact support@amanatpunjab.org for review.`}
           </div>
         )}
         {loading ? (

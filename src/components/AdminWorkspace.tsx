@@ -42,6 +42,12 @@ import { AdminUniversalSearch } from './AdminUniversalSearch';
 import { AdminWhatsAppGatewayCard } from './AdminWhatsAppGatewayCard';
 import { AdminUsersDirectoryTab } from './AdminUsersDirectoryTab';
 import {
+  AdminActionDialogHost,
+  adminAlert,
+  adminConfirm,
+  adminPrompt,
+} from './AdminActionDialog';
+import {
   parseAndVerifyBackupJson,
   triggerBackupDownload,
   type AmanatBackupBundle,
@@ -341,8 +347,9 @@ export function AdminWorkspace({
 
   const saveSection = async (key: keyof typeof unlockedSections) => {
     if (key === 'escrow') {
-      const ok = window.confirm(
-        'Confirm updating live Direct Escrow Payment Accounts (Raast, JazzCash, EasyPaisa, IBAN, SWIFT)? These numbers will immediately appear to donors.'
+      const ok = await adminConfirm(
+        'Confirm updating live Direct Escrow Payment Accounts (Raast, JazzCash, EasyPaisa, IBAN, SWIFT)? These numbers will immediately appear to donors.',
+        { title: 'Update Live Escrow Accounts', confirmLabel: 'Yes, Update Accounts', variant: 'warning' }
       );
       if (!ok) return;
     }
@@ -1064,7 +1071,7 @@ export function AdminWorkspace({
                       variant="danger"
                       size="sm"
                       onClick={async () => {
-                        if (!window.confirm(`Delete campaign ${camp.campaign_code}?`)) return;
+                        if (!(await adminConfirm(`Delete campaign ${camp.campaign_code}?`))) return;
                         await onDeleteCampaign(camp.id);
                         setNotice(`Deleted campaign ${camp.campaign_code} from database.`);
                       }}
@@ -1279,14 +1286,15 @@ export function AdminWorkspace({
                           <button
                             type="button"
                             onClick={async () => {
-                              const raw = window.prompt(
+                              const raw = await adminPrompt(
                                 `Correct received amount (PKR) for Ref ${d.transaction_ref} (currently ${formatPKR(d.amount_pkr)}):`,
-                                String(d.amount_pkr)
+                                String(d.amount_pkr),
+                                { title: 'Adjust Donation Amount', confirmLabel: 'Save Amount', inputType: 'number' }
                               );
                               if (raw === null) return;
                               const parsed = Number(raw.replace(/[^0-9.]/g, ''));
                               if (!Number.isFinite(parsed) || parsed < 1) {
-                                window.alert('Please enter a valid amount (minimum PKR 1).');
+                                await adminAlert('Please enter a valid amount (minimum PKR 1).');
                                 return;
                               }
                               const rounded = Math.round(parsed);
@@ -1319,9 +1327,10 @@ export function AdminWorkspace({
                               const next = e.target.value as DonationStatus;
                               let reason: string | undefined;
                               if (next === 'rejected') {
-                                const input = window.prompt(
+                                const input = await adminPrompt(
                                   `Optional rejection reason for Ref ${d.transaction_ref} (sent politely to donor):`,
-                                  'Transaction reference could not be verified on bank/wallet statement.'
+                                  'Transaction reference could not be verified on bank/wallet statement.',
+                                  { title: 'Reject Donation Pledge', confirmLabel: 'Reject Pledge', variant: 'warning' }
                                 );
                                 if (input === null) return;
                                 reason = input;
@@ -1392,9 +1401,10 @@ export function AdminWorkspace({
                                 variant="outline"
                                 size="sm"
                                 onClick={async () => {
-                                  const input = window.prompt(
+                                  const input = await adminPrompt(
                                     `Rejection reason for Ref ${d.transaction_ref}:`,
-                                    'Transaction reference could not be verified.'
+                                    'Transaction reference could not be verified.',
+                                    { title: 'Reject Donation Pledge', confirmLabel: 'Reject Pledge', variant: 'warning' }
                                   );
                                   if (input === null) return;
                                   await onUpdateDonationStatus(d.id, 'rejected', input);
@@ -1444,7 +1454,7 @@ export function AdminWorkspace({
                             variant="danger"
                             size="sm"
                             onClick={async () => {
-                              if (!window.confirm(`Delete donation ref ${d.transaction_ref}?`))
+                              if (!(await adminConfirm(`Delete donation ref ${d.transaction_ref}?`)))
                                 return;
                               await onDeleteDonation(d.id);
                               await onLogAudit({
@@ -1539,16 +1549,18 @@ export function AdminWorkspace({
                           variant="outline"
                           size="sm"
                           onClick={async () => {
-                            const rawAmt = window.prompt(
+                            const rawAmt = await adminPrompt(
                               `Adjust Target Amount (PKR) for ${c.case_code} (currently ${formatPKR(c.target_amount_pkr)}):`,
-                              String(c.target_amount_pkr)
+                              String(c.target_amount_pkr),
+                              { title: 'Edit Case Target Amount', confirmLabel: 'Next', inputType: 'number' }
                             );
                             if (rawAmt === null) return;
                             const nextAmt = Math.round(Number(rawAmt.replace(/[^0-9.]/g, '')));
                             if (!Number.isFinite(nextAmt) || nextAmt < 1) return;
-                            const nextVendor = window.prompt(
+                            const nextVendor = await adminPrompt(
                               `Confirm or edit Named Vendor for ${c.case_code}:`,
-                              c.vendor_name
+                              c.vendor_name,
+                              { title: 'Edit Named Escrow Vendor', confirmLabel: 'Save Changes' }
                             );
                             if (nextVendor === null) return;
                             await onUpdateCaseDetails(c.id, {
@@ -1599,9 +1611,10 @@ export function AdminWorkspace({
                           size="sm"
                           className="border-rose-300 text-rose-700 hover:bg-rose-50"
                           onClick={async () => {
-                            const reason = window.prompt(
+                            const reason = await adminPrompt(
                               `Reject incoming request ${c.case_code}? Enter a polite reason for the applicant:`,
-                              'Incomplete documentation or duplicate active request.'
+                              'Incomplete documentation or duplicate active request.',
+                              { title: 'Reject Beneficiary Request', confirmLabel: 'Reject Request', variant: 'warning' }
                             );
                             if (reason === null) return;
                             await onUpdateCaseStatus(c.id, 'rejected', reason.trim() || undefined);
@@ -1885,9 +1898,10 @@ export function AdminWorkspace({
                           variant="outline"
                           size="sm"
                           onClick={async () => {
-                            const reason = window.prompt(
+                            const reason = await adminPrompt(
                               `Rejection reason for ${c.case_code}:`,
-                              'Eligibility or vendor quotation could not be confirmed.'
+                              'Eligibility or vendor quotation could not be confirmed.',
+                              { title: 'Reject Case', confirmLabel: 'Reject Case', variant: 'warning' }
                             );
                             if (reason === null) return;
                             await onUpdateCaseStatus(c.id, 'rejected', reason);
@@ -1992,9 +2006,10 @@ export function AdminWorkspace({
                             type="button"
                             onClick={async () => {
                               if (
-                                !window.confirm(
-                                  `Reset trusted device for ${v.full_name}? Their next field visit will bind their new phone.`
-                                )
+                                !(await adminConfirm(
+                                  `Reset trusted device for ${v.full_name}? Their next field visit will bind their new phone.`,
+                                  { title: 'Reset Trusted Device', confirmLabel: 'Reset Device', variant: 'warning' }
+                                ))
                               )
                                 return;
                               await onResetVerifierDevice(v.id);
@@ -2028,7 +2043,7 @@ export function AdminWorkspace({
                         variant="danger"
                         size="sm"
                         onClick={async () => {
-                          if (!window.confirm(`Delete verifier profile ${v.full_name}?`)) return;
+                          if (!(await adminConfirm(`Delete verifier profile ${v.full_name}?`))) return;
                           await onDeleteProfile(v.id);
                           setNotice(`Deleted verifier ${v.full_name}.`);
                         }}
@@ -2169,9 +2184,10 @@ export function AdminWorkspace({
                               const next = e.target.value as CaseStatus;
                               let reason: string | undefined;
                               if (next === 'rejected') {
-                                const input = window.prompt(
+                                const input = await adminPrompt(
                                   `Optional rejection reason for ${c.case_code} (sent politely to beneficiary):`,
-                                  'Incomplete vendor quotation or eligibility could not be confirmed.'
+                                  'Incomplete vendor quotation or eligibility could not be confirmed.',
+                                  { title: 'Reject Case', confirmLabel: 'Reject Case', variant: 'warning' }
                                 );
                                 if (input === null) return;
                                 reason = input;
@@ -2239,9 +2255,10 @@ export function AdminWorkspace({
                               size="sm"
                               disabled={c.status === 'rejected' || c.status === 'disbursed_to_vendor'}
                               onClick={async () => {
-                                const reason = window.prompt(
+                                const reason = await adminPrompt(
                                   `Rejection reason for ${c.case_code}:`,
-                                  'Incomplete vendor quotation or eligibility could not be confirmed.'
+                                  'Incomplete vendor quotation or eligibility could not be confirmed.',
+                                  { title: 'Reject Case', confirmLabel: 'Reject Case', variant: 'warning' }
                                 );
                                 if (reason === null) return;
                                 await onUpdateCaseStatus(c.id, 'rejected', reason);
@@ -2306,7 +2323,7 @@ export function AdminWorkspace({
                             variant="danger"
                             size="sm"
                             onClick={async () => {
-                              if (!window.confirm(`Delete case ${c.case_code}?`)) return;
+                              if (!(await adminConfirm(`Delete case ${c.case_code}?`))) return;
                               await onDeleteCase(c.id);
                               await onLogAudit({
                                 actor_name: adminSession.actorName,
@@ -3537,6 +3554,7 @@ export function AdminWorkspace({
           </div>
         </div>
       )}
+      <AdminActionDialogHost />
     </div>
   );
 }

@@ -385,6 +385,7 @@ export interface NotificationRecord {
     app: ChannelDeliveryState;
     email: ChannelDeliveryState;
     telegram: ChannelDeliveryState;
+    whatsapp?: ChannelDeliveryState;
   };
   read: boolean;
   created_at: string;

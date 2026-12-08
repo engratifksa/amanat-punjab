@@ -16,6 +16,7 @@ import {
 import type { Donation, Profile, WelfareCase } from '@/types/amanat';
 import { cn, formatPKR, maskCnic } from '@/lib/utils';
 import { Badge, Button, Card, Input } from './ui/primitives';
+import { adminConfirm, adminPrompt } from './AdminActionDialog';
 
 interface AdminUsersDirectoryTabProps {
   profiles: Profile[];
@@ -331,9 +332,10 @@ export function AdminUsersDirectoryTab({
                     }
                     onClick={async () => {
                       if (!u.is_frozen) {
-                        const reason = window.prompt(
+                        const reason = await adminPrompt(
                           `Revoke / Freeze access for ${u.full_name} (${u.email || u.role})? Enter reason:`,
-                          'Access revoked by Master Admin'
+                          'Access revoked by Master Admin',
+                          { title: 'Revoke User Access', confirmLabel: 'Revoke Access', variant: 'warning' }
                         );
                         if (reason === null) return;
                         await onToggleFreeze(u.id, true, reason);
@@ -378,9 +380,10 @@ export function AdminUsersDirectoryTab({
                     title={`Permanently delete ${u.full_name}`}
                     onClick={async () => {
                       if (
-                        !window.confirm(
-                          `Permanently delete user "${u.full_name}" (${u.email || u.role}) from the backend database?`
-                        )
+                        !(await adminConfirm(
+                          `Permanently delete user "${u.full_name}" (${u.email || u.role}) from the backend database?`,
+                          { title: 'Delete User Profile', confirmLabel: 'Delete Permanently', variant: 'danger' }
+                        ))
                       )
                         return;
                       await onDeleteProfile(u.id);

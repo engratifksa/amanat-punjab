@@ -16,6 +16,7 @@ import type { AppSettings, WhatsAppGatewayConfig } from '@/types/amanat';
 import { callWhatsAppProxy } from '@/lib/adminAuth';
 import { cn } from '@/lib/utils';
 import { Badge, Button, Card, Input } from './ui/primitives';
+import { adminConfirm } from './AdminActionDialog';
 
 interface GatewayStatus {
   ok: boolean;
@@ -206,7 +207,14 @@ export function AdminWhatsAppGatewayCard({
   };
 
   const handleLogout = async () => {
-    if (!window.confirm('Unlink current WhatsApp SIM and generate a fresh QR code?')) return;
+    if (
+      !(await adminConfirm('Unlink current WhatsApp SIM and generate a fresh QR code?', {
+        title: 'Unlink WhatsApp SIM',
+        confirmLabel: 'Yes, Unlink SIM',
+        variant: 'danger',
+      }))
+    )
+      return;
     setChecking(true);
     try {
       const isLocal = cleanUrl.includes('localhost') || cleanUrl.includes('127.0.0.1');

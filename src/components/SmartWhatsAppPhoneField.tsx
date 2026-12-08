@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CheckCircle2,
   Loader2,
@@ -100,6 +101,8 @@ export function SmartWhatsAppPhoneField({
   placeholder,
   compact = false,
 }: SmartWhatsAppPhoneFieldProps) {
+  const { i18n } = useTranslation();
+  const isUr = i18n.language === 'ur';
   const [countryCode, setCountryCode] = useState<string>('92');
   const [localInput, setLocalInput] = useState<string>(phone);
   const [altCountryCode, setAltCountryCode] = useState<string>('92');
@@ -221,19 +224,19 @@ export function SmartWhatsAppPhoneField({
           {primaryStatus === 'checking' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
               <Loader2 className="h-2.5 w-2.5 animate-spin" />
-              Checking WhatsApp...
+              {isUr ? 'واٹس ایپ چیک ہو رہا ہے...' : 'Checking WhatsApp...'}
             </span>
           )}
           {primaryStatus === 'available' && (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
               <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-              WhatsApp Available
+              {isUr ? 'واٹس ایپ دستیاب ہے' : 'WhatsApp Available'}
             </span>
           )}
           {primaryStatus === 'unavailable' && (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
               <AlertCircle className="h-3 w-3 text-amber-600" />
-              Not on WhatsApp
+              {isUr ? 'واٹس ایپ پر موجود نہیں' : 'Not on WhatsApp'}
             </span>
           )}
         </div>
@@ -294,7 +297,9 @@ export function SmartWhatsAppPhoneField({
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-bold text-amber-950">
-              This number isn&apos;t on WhatsApp. Do you use WhatsApp on another number?
+              {isUr
+                ? 'یہ نمبر واٹس ایپ پر موجود نہیں ہے۔ کیا آپ کسی اور نمبر پر واٹس ایپ استعمال کرتے ہیں؟'
+                : "This number isn't on WhatsApp. Do you use WhatsApp on another number?"}
             </p>
             <div className="flex items-center gap-1.5">
               <button
@@ -307,7 +312,7 @@ export function SmartWhatsAppPhoneField({
                     : 'bg-white border border-amber-300 text-amber-950 hover:bg-amber-100'
                 )}
               >
-                Yes, add WhatsApp
+                {isUr ? 'جی ہاں، واٹس ایپ شامل کریں' : 'Yes, add WhatsApp'}
               </button>
               <button
                 type="button"
@@ -323,7 +328,7 @@ export function SmartWhatsAppPhoneField({
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                 )}
               >
-                No WhatsApp
+                {isUr ? 'واٹس ایپ نہیں ہے' : 'No WhatsApp'}
               </button>
             </div>
           </div>
