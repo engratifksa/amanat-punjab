@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   AdminAuditLog,
@@ -173,13 +173,23 @@ export default function App() {
     };
   }, [loading]);
 
-  // Listen for real Supabase Google OAuth callbacks & session restoration
+  const signingOutRef = useRef(false);
+  const refreshDataRef = useRef(refreshData);
+  refreshDataRef.current = refreshData;
+
+  // Listen for real Supabase Google OAuth callbacks & session restoration (subscribed ONCE on mount)
   useEffect(() => {
     if (!supabase) return;
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (!session?.user) return;
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_OUT') {
+        localStorage.removeItem(USER_SESSION_KEY);
+        localStorage.removeItem(PENDING_OAUTH_KEY);
+        setCurrentUser(null);
+        return;
+      }
+      if (signingOutRef.current || !session?.user) return;
       const pendingRaw = localStorage.getItem(PENDING_OAUTH_KEY);
       const pending = pendingRaw
         ? (JSON.parse(pendingRaw) as {
@@ -206,7 +216,9 @@ export default function App() {
         tehsil: pending.tehsil,
         applyAsVerifier: false,
       });
-      await refreshData();
+      if (signingOutRef.current) return;
+      await refreshDataRef.current();
+      if (signingOutRef.current) return;
 
       const resolvedRole: 'donor' | 'beneficiary' | 'verifier' =
         pending.role ??
@@ -235,7 +247,7 @@ export default function App() {
       }
     });
     return () => subscription.unsubscribe();
-  }, [refreshData]);
+  }, []);
 
   useEffect(() => {
     const checkHash = () => {
@@ -316,11 +328,21 @@ export default function App() {
     setActiveRole(enriched.role);
   };
 
-  const handleSignOutUser = () => {
-    supabase?.auth.signOut().catch(() => {});
-    setCurrentUser(null);
+  const handleSignOutUser = async () => {
+    signingOutRef.current = true;
     localStorage.removeItem(USER_SESSION_KEY);
+    localStorage.removeItem(PENDING_OAUTH_KEY);
+    setCurrentUser(null);
     if (activeRole !== 'admin') setActiveRole('donor');
+    try {
+      await supabase?.auth.signOut({ scope: 'local' });
+    } catch {
+      // Ignore network errors — local session is cleared
+    } finally {
+      window.setTimeout(() => {
+        signingOutRef.current = false;
+      }, 400);
+    }
   };
 
   const handleToggleLanguage = () => {
