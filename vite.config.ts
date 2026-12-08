@@ -66,6 +66,24 @@ export default defineConfig({
       '@': '/src',
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react') || id.includes('scheduler')) return 'vendor-react';
+            if (id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('@supabase') || id.includes('dexie')) return 'vendor-data';
+            if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('canvg')) return 'vendor-pdf';
+            if (id.includes('leaflet')) return 'vendor-maps';
+            if (id.includes('tesseract') || id.includes('jsqr')) return 'vendor-forensics';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('i18next')) return 'vendor-i18n';
+          }
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     host: true,

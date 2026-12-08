@@ -110,6 +110,13 @@ export function AdminWhatsAppGatewayCard({
     }
   };
 
+  // Auto-check live gateway status once on mount when enabled (surfaces immediate disconnect alerts)
+  useEffect(() => {
+    if (!enabled || !cleanUrl) return;
+    void fetchStatus(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, cleanUrl]);
+
   // Auto-refresh QR every 4s while QR is displayed & not yet connected
   useEffect(() => {
     if (!status || status.connected || !status.qrDataUrl) return;
@@ -360,6 +367,24 @@ export function AdminWhatsAppGatewayCard({
       {statusError && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
           {statusError}
+        </div>
+      )}
+
+      {enabled && status && !status.connected && (
+        <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-900 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            ⚠️ WhatsApp SIM Disconnected — Automatic WhatsApp alerts are paused until re-linked.
+            {status.lastError ? ` (${status.lastError})` : ''}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => fetchStatus(false)}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Load QR to Reconnect
+          </Button>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   AdminAuditLog,
@@ -25,20 +25,54 @@ import { TransparencyStrip } from '@/components/TransparencyStrip';
 import { CampaignsSection } from '@/components/CampaignsSection';
 import { CasesSection, type CaseFilterKey } from '@/components/CasesSection';
 import { EscrowPipeline } from '@/components/EscrowPipeline';
-import { PaymentModal } from '@/components/PaymentModal';
-import { BeneficiaryWorkspace } from '@/components/BeneficiaryWorkspace';
-import { VerifierWorkspace } from '@/components/VerifierWorkspace';
-import { AdminWorkspace } from '@/components/AdminWorkspace';
-import { AdminAuthModal } from '@/components/AdminAuthModal';
-import { UserAuthModal, PENDING_OAUTH_KEY } from '@/components/UserAuthModal';
-import { CompleteProfilePhoneModal } from '@/components/CompleteProfilePhoneModal';
-import { DonorDashboard } from '@/components/DonorDashboard';
-import { VerifierQrScannerModal } from '@/components/VerifierQrScannerModal';
-import { ReceiptVerifyModal } from '@/components/ReceiptVerifyModal';
-import { SocialShareModal, type ShareableItem } from '@/components/SocialShareModal';
-import { VideoStoryModal, type VideoStoryItem } from '@/components/VideoStoryModal';
+import type { ShareableItem } from '@/components/SocialShareModal';
+import type { VideoStoryItem } from '@/components/VideoStoryModal';
 import { SocialBar } from '@/components/SocialBar';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
+
+// Code-split heavy workspaces & modals for ultra-fast initial load on mobile networks
+const PaymentModal = lazy(() =>
+  import('@/components/PaymentModal').then((m) => ({ default: m.PaymentModal }))
+);
+const BeneficiaryWorkspace = lazy(() =>
+  import('@/components/BeneficiaryWorkspace').then((m) => ({ default: m.BeneficiaryWorkspace }))
+);
+const VerifierWorkspace = lazy(() =>
+  import('@/components/VerifierWorkspace').then((m) => ({ default: m.VerifierWorkspace }))
+);
+const AdminWorkspace = lazy(() =>
+  import('@/components/AdminWorkspace').then((m) => ({ default: m.AdminWorkspace }))
+);
+const AdminAuthModal = lazy(() =>
+  import('@/components/AdminAuthModal').then((m) => ({ default: m.AdminAuthModal }))
+);
+const UserAuthModal = lazy(() =>
+  import('@/components/UserAuthModal').then((m) => ({ default: m.UserAuthModal }))
+);
+const CompleteProfilePhoneModal = lazy(() =>
+  import('@/components/CompleteProfilePhoneModal').then((m) => ({
+    default: m.CompleteProfilePhoneModal,
+  }))
+);
+const DonorDashboard = lazy(() =>
+  import('@/components/DonorDashboard').then((m) => ({ default: m.DonorDashboard }))
+);
+const VerifierQrScannerModal = lazy(() =>
+  import('@/components/VerifierQrScannerModal').then((m) => ({
+    default: m.VerifierQrScannerModal,
+  }))
+);
+const ReceiptVerifyModal = lazy(() =>
+  import('@/components/ReceiptVerifyModal').then((m) => ({ default: m.ReceiptVerifyModal }))
+);
+const SocialShareModal = lazy(() =>
+  import('@/components/SocialShareModal').then((m) => ({ default: m.SocialShareModal }))
+);
+const VideoStoryModal = lazy(() =>
+  import('@/components/VideoStoryModal').then((m) => ({ default: m.VideoStoryModal }))
+);
+
+const PENDING_OAUTH_KEY = 'amanat_pending_oauth_role_v1';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -388,7 +422,15 @@ export default function App() {
           <div className="flex h-[60vh] items-center justify-center text-sm font-bold text-emerald-900">
             Loading Amanat Escrow Ledger...
           </div>
-        ) : activeRole === 'donor' ? (
+        ) : (
+          <Suspense
+            fallback={
+              <div className="flex h-[50vh] items-center justify-center text-sm font-bold text-emerald-900">
+                Loading Workspace...
+              </div>
+            }
+          >
+            {activeRole === 'donor' ? (
           <>
             <HeroSection
               onExploreCases={() => {
@@ -657,7 +699,9 @@ export default function App() {
             }}
             onLogoutAdmin={handleLogoutAdmin}
           />
-        ) : null}
+            ) : null}
+          </Suspense>
+        )}
       </main>
 
       <footer className="mt-10 border-t border-emerald-900/10 bg-white/80 py-8 text-center text-xs font-medium text-slate-500">
@@ -679,7 +723,9 @@ export default function App() {
         onRequestAdminAccess={handleRequestAdminAccess}
       />
 
-      <AdminAuthModal
+      <Suspense fallback={null}>
+        {showAdminAuthModal && (
+          <AdminAuthModal
         isOpen={showAdminAuthModal}
         settings={settings}
         onClose={() => setShowAdminAuthModal(false)}
@@ -699,8 +745,10 @@ export default function App() {
           await refreshData();
         }}
       />
+        )}
 
-      <UserAuthModal
+        {authModalRole !== null && (
+          <UserAuthModal
         isOpen={authModalRole !== null}
         defaultRole={authModalRole ?? 'donor'}
         turnstileSiteKey={settings.security_controls?.turnstileSiteKey ?? ''}
@@ -708,8 +756,10 @@ export default function App() {
         onClose={() => setAuthModalRole(null)}
         onSuccess={handleUserAuthenticated}
       />
+        )}
 
-      <CompleteProfilePhoneModal
+        {needsContactCompletion && (
+          <CompleteProfilePhoneModal
         isOpen={needsContactCompletion}
         user={currentUser}
         whatsappGateway={settings.whatsapp_gateway}
@@ -738,8 +788,10 @@ export default function App() {
         }}
         onSignOut={handleSignOutUser}
       />
+        )}
 
-      <VerifierQrScannerModal
+        {showVerifierScanner && (
+          <VerifierQrScannerModal
         isOpen={showVerifierScanner}
         profiles={profiles}
         assignedCaseForUser={
@@ -755,8 +807,10 @@ export default function App() {
         }
         onClose={() => setShowVerifierScanner(false)}
       />
+        )}
 
-      <ReceiptVerifyModal
+        {verifyQrHash && (
+          <ReceiptVerifyModal
         qrHash={verifyQrHash}
         donations={donations}
         campaigns={campaigns}
@@ -768,8 +822,10 @@ export default function App() {
           }
         }}
       />
+        )}
 
-      <PaymentModal
+        {donationTarget && (
+          <PaymentModal
         target={donationTarget}
         language={language}
         escrowAccounts={settings.escrow_accounts}
@@ -862,10 +918,14 @@ export default function App() {
           return created;
         }}
       />
+        )}
 
-      <SocialShareModal item={shareItem} onClose={() => setShareItem(null)} />
+        {shareItem && (
+          <SocialShareModal item={shareItem} onClose={() => setShareItem(null)} />
+        )}
 
-      <VideoStoryModal
+        {videoStoryItem && (
+          <VideoStoryModal
         item={videoStoryItem}
         language={language}
         onClose={() => setVideoStoryItem(null)}
@@ -962,6 +1022,8 @@ export default function App() {
             : undefined
         }
       />
+        )}
+      </Suspense>
     </div>
   );
 }
