@@ -31,6 +31,7 @@ import { VerifierWorkspace } from '@/components/VerifierWorkspace';
 import { AdminWorkspace } from '@/components/AdminWorkspace';
 import { AdminAuthModal } from '@/components/AdminAuthModal';
 import { UserAuthModal, PENDING_OAUTH_KEY } from '@/components/UserAuthModal';
+import { CompleteProfilePhoneModal } from '@/components/CompleteProfilePhoneModal';
 import { DonorDashboard } from '@/components/DonorDashboard';
 import { VerifierQrScannerModal } from '@/components/VerifierQrScannerModal';
 import { ReceiptVerifyModal } from '@/components/ReceiptVerifyModal';
@@ -189,6 +190,8 @@ export default function App() {
         provider: 'google',
         district: prof.district || pending.district || 'Lahore',
         tehsil: prof.tehsil || pending.tehsil || 'Lahore City',
+        phone: prof.phone && !prof.phone.includes('@') ? prof.phone : null,
+        whatsapp_phone: prof.whatsapp_phone ?? null,
         profile_id: prof.id,
       };
       setCurrentUser(authSession);
@@ -312,6 +315,28 @@ export default function App() {
   const accreditedVerifiersCount = profiles.filter(
     (p) => p.role === 'verifier' && p.is_accredited_verifier
   ).length;
+
+  const matchedUserProfile = currentUser
+    ? profiles.find(
+        (p) =>
+          (currentUser.profile_id && p.id === currentUser.profile_id) ||
+          (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+      ) ?? null
+    : null;
+
+  const hasValidSavedPhone = (raw?: string | null): boolean => {
+    if (!raw || raw.includes('@')) return false;
+    return raw.replace(/\D/g, '').length >= 10;
+  };
+
+  const needsContactCompletion = Boolean(
+    !loading &&
+      currentUser &&
+      activeRole !== 'admin' &&
+      !hasValidSavedPhone(currentUser.phone) &&
+      !hasValidSavedPhone(matchedUserProfile?.phone) &&
+      !hasValidSavedPhone(matchedUserProfile?.whatsapp_phone)
+  );
 
   return (
     <div id="top" className="min-h-screen islamic-grid-bg pb-24 md:pb-10 flex flex-col">
@@ -675,6 +700,36 @@ export default function App() {
         whatsappGateway={settings.whatsapp_gateway}
         onClose={() => setAuthModalRole(null)}
         onSuccess={handleUserAuthenticated}
+      />
+
+      <CompleteProfilePhoneModal
+        isOpen={needsContactCompletion}
+        user={currentUser}
+        whatsappGateway={settings.whatsapp_gateway}
+        onSaveContact={async ({ phone, whatsapp_phone }) => {
+          if (!currentUser) return;
+          const prof = await dataClient.upsertUserProfile({
+            auth_user_id: currentUser.id,
+            email: currentUser.email,
+            full_name: currentUser.full_name,
+            role: currentUser.role,
+            district: currentUser.district,
+            tehsil: currentUser.tehsil,
+            phone,
+            whatsapp_phone,
+            applyAsVerifier: false,
+          });
+          const updated: AuthUserSession = {
+            ...currentUser,
+            profile_id: prof.id,
+            phone,
+            whatsapp_phone,
+          };
+          setCurrentUser(updated);
+          localStorage.setItem(USER_SESSION_KEY, JSON.stringify(updated));
+          await refreshData();
+        }}
+        onSignOut={handleSignOutUser}
       />
 
       <VerifierQrScannerModal

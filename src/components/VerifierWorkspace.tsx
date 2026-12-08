@@ -105,9 +105,23 @@ export function VerifierWorkspace({
   const [applyTehsil, setApplyTehsil] = useState(
     currentUser?.tehsil || PUNJAB_DISTRICTS['Lahore'][0]
   );
+  const matchedProf = currentUser
+    ? profiles.find(
+        (p) =>
+          p.id === currentUser.profile_id ||
+          (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+      ) ?? null
+    : null;
+  const savedVerPhone =
+    (matchedProf?.phone && !matchedProf.phone.includes('@')
+      ? matchedProf.phone
+      : currentUser?.phone) || '';
+  const savedVerWhatsApp =
+    matchedProf?.whatsapp_phone || currentUser?.whatsapp_phone || savedVerPhone;
+
   const [applyCnic, setApplyCnic] = useState('');
-  const [applyPhone, setApplyPhone] = useState('');
-  const [applyWhatsApp, setApplyWhatsApp] = useState('');
+  const [applyPhone, setApplyPhone] = useState(savedVerPhone);
+  const [applyWhatsApp, setApplyWhatsApp] = useState(savedVerWhatsApp);
   const [applyPhoto, setApplyPhoto] = useState<string | null>(null);
   const savedVerifierTelegramId =
     (currentUser

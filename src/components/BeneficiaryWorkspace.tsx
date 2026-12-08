@@ -99,11 +99,30 @@ export function BeneficiaryWorkspace({
   const [district, setDistrict] = useState<string>('Kasur');
   const [tehsil, setTehsil] = useState<string>(PUNJAB_DISTRICTS['Kasur'][0]);
 
+  const savedUserProfile = currentUser
+    ? profiles.find(
+        (p) =>
+          p.id === currentUser.profile_id ||
+          (p.email && p.email.toLowerCase() === currentUser.email.toLowerCase())
+      ) ?? null
+    : null;
+  const savedProfilePhone =
+    (savedUserProfile?.phone && !savedUserProfile.phone.includes('@')
+      ? savedUserProfile.phone
+      : currentUser?.phone) || '';
+  const savedProfileWhatsApp =
+    savedUserProfile?.whatsapp_phone || currentUser?.whatsapp_phone || savedProfilePhone;
+
   // Strictly Confidential Identity (hidden publicly; visible only to Admin & Approved Field Verifier)
   const [fullName, setFullName] = useState(currentUser?.full_name ?? '');
   const [cnic, setCnic] = useState('');
-  const [phone, setPhone] = useState('');
-  const [whatsappPhone, setWhatsappPhone] = useState('');
+  const [phone, setPhone] = useState(savedProfilePhone);
+  const [whatsappPhone, setWhatsappPhone] = useState(savedProfileWhatsApp);
+
+  useEffect(() => {
+    if (savedProfilePhone && !phone) setPhone(savedProfilePhone);
+    if (savedProfileWhatsApp && !whatsappPhone) setWhatsappPhone(savedProfileWhatsApp);
+  }, [savedProfilePhone, savedProfileWhatsApp]);
   const [locationText, setLocationText] = useState('');
   const [coords, setCoords] = useState<GeoCoordinates | null>(null);
 

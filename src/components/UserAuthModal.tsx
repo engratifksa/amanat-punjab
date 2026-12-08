@@ -158,6 +158,21 @@ export function UserAuthModal({
       setOtpError('Please enter a valid email address (e.g. you@gmail.com).');
       return;
     }
+    const phoneDigits = phone.replace(/\D/g, '');
+    if (role === 'donor') {
+      if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+        setOtpError('Please select your country code and enter a valid mobile number (10–15 digits).');
+        return;
+      }
+    } else {
+      const validPk =
+        (phoneDigits.startsWith('03') && phoneDigits.length === 11) ||
+        (phoneDigits.startsWith('923') && phoneDigits.length === 12);
+      if (!validPk) {
+        setOtpError('Please enter a valid 11-digit Pakistani mobile number (e.g. 0305-6299003).');
+        return;
+      }
+    }
 
     setSubmitting(true);
     setOtpError(null);
@@ -404,6 +419,7 @@ export function UserAuthModal({
                   onWhatsAppPhoneChange={setWhatsappPhone}
                   gatewayConfig={whatsappGateway}
                   allowInternational={role === 'donor'}
+                  required
                 />
               )}
 
