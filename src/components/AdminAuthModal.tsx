@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AdminOfficer, AdminSessionInfo, AppSettings } from '@/types/amanat';
 import {
+  callAdminGateway,
   DEFAULT_INITIAL_PASSWORD,
   generateSecureOtp,
   hashAdminPassword,
@@ -21,6 +22,7 @@ import {
   setAdminSession,
   type OtpDispatchResult,
 } from '@/lib/adminAuth';
+import { isSupabaseConfigured } from '@/lib/dataClient';
 import { Badge, Button, Input } from './ui/primitives';
 
 interface AdminAuthModalProps {
@@ -47,6 +49,7 @@ export function AdminAuthModal({
   const [password, setPassword] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [generatedOtp, setGeneratedOtp] = useState<string | null>(null);
+  const [serverOtpToken, setServerOtpToken] = useState<string | null>(null);
   const [otpMeta, setOtpMeta] = useState<OtpDispatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -78,6 +81,7 @@ export function AdminAuthModal({
     setPassword('');
     setOtpInput('');
     setGeneratedOtp(null);
+    setServerOtpToken(null);
     setOtpMeta(null);
     setError(null);
     setSuccessNotice(null);
@@ -91,6 +95,29 @@ export function AdminAuthModal({
   };
 
   const dispatchOtp = async () => {
+    if (isSupabaseConfigured) {
+      try {
+        const passwordHash = await hashAdminPassword(password);
+        const res = await callAdminGateway<{
+          ok: boolean;
+          sentVia: 'telegram' | 'local_setup_fallback';
+          expiresAt: number;
+          otpToken: string;
+          demoCode?: string;
+        }>({ action: 'master-login-gate1', passwordHash });
+        setServerOtpToken(res.otpToken);
+        setGeneratedOtp(res.demoCode ?? '__server__');
+        setOtpMeta({
+          sentVia: res.sentVia,
+          expiresAt: res.expiresAt,
+          demoCode: res.demoCode,
+        });
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not dispatch OTP.');
+        return false;
+      }
+    }
     const code = generateSecureOtp();
     setGeneratedOtp(code);
     const res = await sendTelegramOtp(code, settings.telegram_config);
@@ -113,6 +140,43 @@ export function AdminAuthModal({
     setBusy(true);
     try {
       const enteredHash = await hashAdminPassword(password);
+
+      if (isSupabaseConfigured) {
+        try {
+          const res = await callAdminGateway<{
+            ok: boolean;
+            sentVia: 'telegram' | 'local_setup_fallback';
+            expiresAt: number;
+            otpToken: string;
+            demoCode?: string;
+          }>({ action: 'master-login-gate1', passwordHash: enteredHash });
+          setServerOtpToken(res.otpToken);
+          setGeneratedOtp(res.demoCode ?? '__server__');
+          setOtpMeta({
+            sentVia: res.sentVia,
+            expiresAt: res.expiresAt,
+            demoCode: res.demoCode,
+          });
+          setGate('otp');
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid Admin Password.';
+          if (msg.toLowerCase().includes('invalid admin password')) {
+            const nextFails = failedAttempts + 1;
+            setFailedAttempts(nextFails);
+            if (nextFails >= 4) {
+              setLockedUntil(Date.now() + 30_000);
+              setError('4 failed password attempts. Locked for 30 seconds.');
+            } else {
+              setError(`Invalid Admin Password (${nextFails}/4 attempts).`);
+            }
+          } else {
+            setError(msg);
+          }
+          return;
+        }
+      }
+
       const expectedHash =
         settings.admin_password_hash || (await hashAdminPassword(DEFAULT_INITIAL_PASSWORD));
 
@@ -137,10 +201,10 @@ export function AdminAuthModal({
     }
   };
 
-  const handleGate2Submit = (e: React.FormEvent) => {
+  const handleGate2Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!generatedOtp || !otpMeta) {
+    if (!otpMeta) {
       setError('OTP session expired. Please resend OTP.');
       return;
     }
@@ -148,7 +212,32 @@ export function AdminAuthModal({
       setError('OTP expired (5-minute limit). Tap Resend OTP.');
       return;
     }
-    if (otpInput.trim() !== generatedOtp) {
+
+    if (isSupabaseConfigured && serverOtpToken) {
+      setBusy(true);
+      try {
+        const res = await callAdminGateway<{
+          ok: boolean;
+          adminToken: string;
+          expiresAt: number;
+          session: AdminSessionInfo;
+        }>({
+          action: 'master-login-gate2',
+          otp: otpInput.trim(),
+          otpToken: serverOtpToken,
+        });
+        setAdminSession(res.session, res.adminToken, res.expiresAt);
+        resetAndClose();
+        onAuthenticated(res.session);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Incorrect 6-digit Telegram OTP code.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!generatedOtp || otpInput.trim() !== generatedOtp) {
       setError('Incorrect 6-digit Telegram OTP code.');
       return;
     }

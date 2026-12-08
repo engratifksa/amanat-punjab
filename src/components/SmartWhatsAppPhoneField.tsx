@@ -7,6 +7,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { WhatsAppGatewayConfig } from '@/types/amanat';
+import { callWhatsAppProxy } from '@/lib/adminAuth';
 import { cn } from '@/lib/utils';
 
 type CheckState = 'idle' | 'checking' | 'available' | 'unavailable' | 'offline';
@@ -72,22 +73,13 @@ async function queryWhatsAppAvailability(
   phoneDigits: string,
   gatewayConfig?: WhatsAppGatewayConfig
 ): Promise<CheckState> {
-  const url = (gatewayConfig?.gatewayUrl || '').trim().replace(/\/+$/, '');
-  const key = (gatewayConfig?.apiKey || '').trim();
-  if (!gatewayConfig?.enabled || !url) return 'offline';
+  if (!gatewayConfig?.enabled) return 'offline';
 
   try {
-    const res = await fetch(`${url}/check-number`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Amanat-WA-Key': key,
-      },
-      signal: AbortSignal.timeout(4500),
-      body: JSON.stringify({ phone: phoneDigits }),
-    });
-    if (!res.ok) return 'offline';
-    const data = (await res.json()) as { available?: boolean | null };
+    const data = await callWhatsAppProxy<{ ok?: boolean; available?: boolean | null }>(
+      { action: 'check-number', phone: phoneDigits },
+      false
+    );
     if (data.available === true) return 'available';
     if (data.available === false) return 'unavailable';
     return 'offline';

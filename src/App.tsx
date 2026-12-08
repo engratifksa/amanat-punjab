@@ -98,7 +98,7 @@ export default function App() {
   const [isPWAInstalled, setIsPWAInstalled] = useState(false);
 
   const refreshData = useCallback(async () => {
-    const data = await dataClient.loadAll();
+    const data = await dataClient.loadAll(currentUser);
     setProfiles(data.profiles);
     setCampaigns(data.campaigns);
     setCases(data.cases);
@@ -109,7 +109,7 @@ export default function App() {
     setAuditLogs(data.auditLogs ?? []);
     setSettings(data.settings);
     setLoading(false);
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     refreshData();
@@ -256,6 +256,7 @@ export default function App() {
     if (window.location.hash === '#admin') {
       window.history.replaceState(null, '', window.location.pathname);
     }
+    void refreshData();
   };
 
   const handleUserAuthenticated = async (session: AuthUserSession) => {
@@ -376,6 +377,11 @@ export default function App() {
         {settings.app_mode === 'training' && (
           <div className="bg-gradient-to-r from-amber-500 via-gold-500 to-amber-500 text-emerald-950 px-4 py-2 text-center text-xs font-extrabold shadow-sm">
             TRAINING / DEMO MODE ACTIVE — Viewing Sample Dummy Data Only · All Real Live Data Is Safely Isolated
+          </div>
+        )}
+        {matchedUserProfile?.is_frozen && activeRole !== 'admin' && (
+          <div className="bg-rose-700 text-white px-4 py-2.5 text-center text-xs font-extrabold shadow-sm">
+            Account Suspended / Revoked: {matchedUserProfile.frozen_reason || 'Your account has been paused by the Amanat Governance Board.'} · Contact support@amanatpunjab.org for review.
           </div>
         )}
         {loading ? (
@@ -682,6 +688,7 @@ export default function App() {
           setIsAdminAuthenticated(true);
           setShowAdminAuthModal(false);
           setActiveRole('admin');
+          void refreshData();
         }}
         onAuthenticateOfficer={(username, password) =>
           dataClient.authenticateOfficer(username, password)

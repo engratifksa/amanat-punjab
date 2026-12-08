@@ -260,35 +260,10 @@ export async function dispatchMultiChannelNotification(
     }
   }
 
-  // 2. Live Telegram Bot API dispatch — strictly role-targeted (NO blind Admin fallback!)
-  const botToken = settings.telegram_config.botToken.trim();
-  const tgTargets = record.recipient_telegram_ids;
-
-  if (botToken && tgTargets.length > 0) {
-    let okCount = 0;
-    for (const chatId of tgTargets) {
-      try {
-        const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: chatId,
-            text: record.telegram_text,
-            parse_mode: 'HTML',
-          }),
-        });
-        if (res.ok) okCount += 1;
-      } catch {
-        // Keep preview/failed gracefully
-      }
-    }
-    status.telegram = okCount > 0 ? 'delivered' : 'failed';
-  }
-
-  // 3. Live Email + Cloud WhatsApp via Supabase Edge Function (if configured)
+  // 2 & 3. Server-Side 3-Channel Dispatch (Email + Telegram + WhatsApp) via Supabase Edge Function
+  // Zero bot tokens or WhatsApp API keys are ever sent from the browser!
   const waCfg = settings.whatsapp_gateway;
   const waUrl = (waCfg?.gatewayUrl || '').trim().replace(/\/+$/, '');
-  const waKey = (waCfg?.apiKey || '').trim();
   const waPhones = Array.from(
     new Set(
       recipientWhatsAppPhones
@@ -301,26 +276,35 @@ export async function dispatchMultiChannelNotification(
     waUrl.includes('localhost') || waUrl.includes('127.0.0.1');
 
   const edgeUrl = settings.email_gateway?.edgeFunctionUrl?.trim();
-  if (edgeUrl && (record.recipient_emails.length > 0 || (waCfg?.enabled && !isLocalWa && waPhones.length > 0))) {
+  if (edgeUrl) {
     try {
       const res = await fetch(edgeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          senderEmail: settings.email_gateway?.senderEmail ?? 'support.amanat@gmail.com',
+          senderEmail: settings.email_gateway?.senderEmail ?? 'support@amanatpunjab.org',
           recipientEmails: record.recipient_emails,
           emailSubject: record.email_subject,
           emailHtml: record.email_html,
-          recipientTelegramIds: [],
+          recipientTelegramIds: record.recipient_telegram_ids,
           telegramText: record.telegram_text,
           recipientWhatsAppPhones: waCfg?.enabled && !isLocalWa ? waPhones : [],
           whatsappText: waText,
-          whatsappGatewayUrl: waCfg?.enabled && !isLocalWa ? waUrl : undefined,
-          whatsappGatewayKey: waCfg?.enabled && !isLocalWa ? waKey : undefined,
+          caseId: record.case_id,
+          campaignId: record.campaign_id,
+          audience: record.audience,
         }),
       });
-      if (record.recipient_emails.length > 0) {
-        status.email = res.ok ? 'delivered' : 'failed';
+      if (res.ok) {
+        const json = (await res.json().catch(() => ({}))) as {
+          results?: { email?: string; telegram?: string };
+        };
+        if (json.results?.email === 'delivered') status.email = 'delivered';
+        else if (record.recipient_emails.length > 0 && json.results?.email === 'failed') status.email = 'failed';
+        if (json.results?.telegram === 'delivered') status.telegram = 'delivered';
+        else if (record.recipient_telegram_ids.length > 0 && json.results?.telegram === 'failed') status.telegram = 'failed';
+      } else if (record.recipient_emails.length > 0) {
+        status.email = 'failed';
       }
     } catch {
       if (record.recipient_emails.length > 0) {
@@ -329,14 +313,14 @@ export async function dispatchMultiChannelNotification(
     }
   }
 
-  // 4. Local Phase-1 Direct WhatsApp Gateway Dispatch (when gatewayUrl is localhost:3100)
+  // 4. Local Phase-1 Direct WhatsApp Gateway Dispatch (dev localhost only)
   if (waCfg?.enabled && isLocalWa && waUrl && waPhones.length > 0) {
     try {
       await fetch(`${waUrl}/send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Amanat-WA-Key': waKey,
+          'X-Amanat-WA-Key': (waCfg.apiKey || '').trim(),
         },
         body: JSON.stringify({
           phones: waPhones,
@@ -344,7 +328,7 @@ export async function dispatchMultiChannelNotification(
         }),
       });
     } catch {
-      // Non-blocking fallback — Email & Telegram still delivered cleanly
+      // Non-blocking fallback
     }
   }
 

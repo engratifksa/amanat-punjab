@@ -6,6 +6,45 @@
 // Telegram: Rich HTML cards via free Telegram Bot API.
 
 import nodemailer from 'npm:nodemailer@6.9.16';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
+async function loadServerMessagingConfig(): Promise<{
+  botToken: string;
+  waEnabled: boolean;
+  waUrl: string;
+  waKey: string;
+}> {
+  if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
+    return { botToken: '', waEnabled: false, waUrl: '', waKey: '' };
+  }
+  try {
+    const sb = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data } = await sb
+      .from('app_settings')
+      .select('telegram_config, whatsapp_gateway')
+      .eq('id', 'global')
+      .maybeSingle();
+    const tg = (data?.telegram_config ?? {}) as { botToken?: string };
+    const wa = (data?.whatsapp_gateway ?? {}) as {
+      enabled?: boolean;
+      gatewayUrl?: string;
+      apiKey?: string;
+    };
+    return {
+      botToken: String(tg.botToken || '').trim(),
+      waEnabled: Boolean(wa.enabled),
+      waUrl: String(wa.gatewayUrl || '').trim().replace(/\/+$/, ''),
+      waKey: String(wa.apiKey || '').trim(),
+    };
+  } catch {
+    return { botToken: '', waEnabled: false, waUrl: '', waKey: '' };
+  }
+}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -24,6 +63,9 @@ interface DispatchPayload {
   whatsappText?: string;
   whatsappGatewayUrl?: string;
   whatsappGatewayKey?: string;
+  caseId?: string | null;
+  campaignId?: string | null;
+  audience?: 'donor' | 'beneficiary' | 'both';
 }
 
 function stripHtmlToPlainText(html: string): string {
@@ -58,7 +100,8 @@ Deno.serve(async (req: Request) => {
     const gmailUser =
       Deno.env.get('GMAIL_USER') ?? payload.senderEmail ?? 'support.amanat@gmail.com';
     const gmailAppPassword = Deno.env.get('GMAIL_APP_PASSWORD') ?? '';
-    const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '';
+    const serverCfg = await loadServerMessagingConfig();
+    const botToken = (Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '').trim() || serverCfg.botToken;
 
     const results = {
       email: 'skipped' as 'delivered' | 'failed' | 'skipped',
@@ -70,12 +113,83 @@ Deno.serve(async (req: Request) => {
       whatsappCount: 0,
     };
 
+    const resolvedEmails = [...(payload.recipientEmails ?? [])];
+    const resolvedTg = [...(payload.recipientTelegramIds ?? [])];
+    const resolvedWa = [...(payload.recipientWhatsAppPhones ?? [])];
+
+    // Server-side recipient resolution (so browser never needs direct PII access to cases/profiles)
+    if (SUPABASE_URL && SERVICE_ROLE_KEY && (payload.caseId || payload.campaignId || resolvedEmails.length > 0)) {
+      try {
+        const sb = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const audience = payload.audience ?? 'both';
+        if (payload.campaignId && (audience === 'donor' || audience === 'both')) {
+          const { data: dons } = await sb
+            .from('donations')
+            .select('donor_email')
+            .eq('campaign_id', payload.campaignId);
+          for (const d of (dons ?? []) as Array<{ donor_email?: string | null }>) {
+            if (d.donor_email) resolvedEmails.push(d.donor_email);
+          }
+        }
+        if (payload.caseId) {
+          if (audience === 'donor' || audience === 'both') {
+            const { data: dons } = await sb
+              .from('donations')
+              .select('donor_email')
+              .eq('case_id', payload.caseId);
+            for (const d of (dons ?? []) as Array<{ donor_email?: string | null }>) {
+              if (d.donor_email) resolvedEmails.push(d.donor_email);
+            }
+          }
+          if (audience === 'beneficiary' || audience === 'both') {
+            const { data: cRow } = await sb
+              .from('cases')
+              .select('beneficiary_account_email, beneficiary_phone')
+              .eq('id', payload.caseId)
+              .maybeSingle();
+            const cObj = cRow as { beneficiary_account_email?: string | null; beneficiary_phone?: string | null } | null;
+            if (cObj?.beneficiary_account_email) resolvedEmails.push(cObj.beneficiary_account_email);
+            if (cObj?.beneficiary_phone?.trim()) resolvedWa.push(cObj.beneficiary_phone.trim());
+          }
+        }
+        const lookupEmails = Array.from(
+          new Set(
+            resolvedEmails
+              .map((e) => String(e || '').trim().toLowerCase())
+              .filter((e) => e.includes('@'))
+          )
+        );
+        if (lookupEmails.length > 0) {
+          const { data: profs } = await sb
+            .from('profiles')
+            .select('email, telegram_chat_id, whatsapp_phone, phone')
+            .in('email', lookupEmails);
+          for (const p of (profs ?? []) as Array<{
+            telegram_chat_id?: string | null;
+            whatsapp_phone?: string | null;
+            phone?: string | null;
+          }>) {
+            if (p.telegram_chat_id?.trim()) resolvedTg.push(p.telegram_chat_id.trim());
+            const num = p.whatsapp_phone?.trim() || p.phone?.trim();
+            if (num) resolvedWa.push(num);
+          }
+        }
+      } catch (resolveErr) {
+        console.warn('Server-side recipient resolve warning:', resolveErr);
+      }
+    }
+
     const uniqueRecipients = Array.from(
       new Set(
-        (payload.recipientEmails ?? [])
+        resolvedEmails
           .map((e) => e.trim().toLowerCase())
           .filter((e) => e.includes('@'))
       )
+    );
+    const uniqueTelegramIds = Array.from(
+      new Set(resolvedTg.map((t) => String(t || '').trim()).filter(Boolean))
     );
 
     // 1. Dispatch Transactional Emails (Resend Primary → Gmail SMTP Automatic Fallback)
@@ -175,9 +289,9 @@ Deno.serve(async (req: Request) => {
     }
 
     // 2. Dispatch Rich Telegram Card via Free Telegram Bot API
-    if (botToken && payload.recipientTelegramIds.length > 0) {
+    if (botToken && uniqueTelegramIds.length > 0) {
       let sent = 0;
-      for (const chatId of payload.recipientTelegramIds) {
+      for (const chatId of uniqueTelegramIds) {
         try {
           const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
             method: 'POST',
@@ -197,9 +311,10 @@ Deno.serve(async (req: Request) => {
       results.telegramCount = sent;
     }
 
-    // 3. Dispatch Bilingual WhatsApp Alert via Self-Hosted Amanat WhatsApp Gateway API (Phase 2 public HTTPS)
+    // 3. Dispatch Bilingual WhatsApp Alert via Self-Hosted Amanat WhatsApp Gateway API (server-side config)
     const waUrl = (
       Deno.env.get('WHATSAPP_GATEWAY_URL') ??
+      (serverCfg.waEnabled ? serverCfg.waUrl : '') ??
       payload.whatsappGatewayUrl ??
       ''
     )
@@ -207,12 +322,13 @@ Deno.serve(async (req: Request) => {
       .replace(/\/+$/, '');
     const waKey = (
       Deno.env.get('WHATSAPP_GATEWAY_KEY') ??
+      serverCfg.waKey ??
       payload.whatsappGatewayKey ??
       ''
     ).trim();
     const waPhones = Array.from(
       new Set(
-        (payload.recipientWhatsAppPhones ?? [])
+        resolvedWa
           .map((p) => String(p || '').trim())
           .filter((p) => p.replace(/\D/g, '').length >= 10)
       )

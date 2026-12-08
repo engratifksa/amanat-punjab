@@ -15,6 +15,7 @@ import type {
   AdminAuditLog,
   AdminOfficer,
   AppDataMode,
+  AuthUserSession,
   DeviceIntegrityStatus,
   OfficerPermissionTier,
   Profile,
@@ -47,7 +48,14 @@ import {
   DEFAULT_APP_SETTINGS,
   makeInvoiceDataUrl,
 } from './seedData';
-import { DEFAULT_INITIAL_PASSWORD, generateSecureOtp, hashAdminPassword } from './adminAuth';
+import {
+  callAdminGateway,
+  DEFAULT_INITIAL_PASSWORD,
+  generateSecureOtp,
+  getAdminToken,
+  hashAdminPassword,
+  setAdminSession,
+} from './adminAuth';
 import {
   createNotificationRecord,
   detectCrossedMajorMilestone,
@@ -70,6 +78,20 @@ export const isSupabaseConfigured = Boolean(
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!)
   : null;
+
+async function adminDb<T = unknown>(payload: {
+  op: 'select' | 'insert' | 'update' | 'delete' | 'clear_all';
+  table: string;
+  data?: Record<string, unknown>;
+  id?: string;
+  match?: Record<string, unknown>;
+}): Promise<T> {
+  const res = await callAdminGateway<{ ok: boolean; data?: T }>(
+    { action: 'admin-db', ...payload },
+    true
+  );
+  return res.data as T;
+}
 
 export async function uploadMediaToStorage(
   dataUrl: string | null | undefined,
@@ -124,28 +146,7 @@ export async function removeStorageMediaUrls(
 
 async function recalculateCampaignTotals(campaignId: string): Promise<void> {
   if (supabase) {
-    const { data } = await supabase
-      .from('donations')
-      .select('amount_pkr, status')
-      .eq('campaign_id', campaignId);
-    const rows = (data ?? []) as Array<{ amount_pkr: number; status: Donation['status'] }>;
-    const collected = rows
-      .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
-      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
-    const pledged = rows
-      .filter((d) => d.status === 'pledged_pending_verify')
-      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
-    const donorCount = rows.filter(
-      (d) => d.status === 'confirmed' || d.status === 'paid_to_vendor'
-    ).length;
-    await supabase
-      .from('crowdfunding_campaigns')
-      .update({
-        collected_amount_pkr: collected,
-        pledged_amount_pkr: pledged,
-        donor_count: donorCount,
-      })
-      .eq('id', campaignId);
+    await callAdminGateway({ action: 'recalculate-totals', campaignId }).catch(() => {});
     return;
   }
   const rows = await localDb.donations.where('campaign_id').equals(campaignId).toArray();
@@ -167,24 +168,7 @@ async function recalculateCampaignTotals(campaignId: string): Promise<void> {
 
 async function recalculateCaseTotals(caseId: string): Promise<void> {
   if (supabase) {
-    const { data } = await supabase
-      .from('donations')
-      .select('amount_pkr, status')
-      .eq('case_id', caseId);
-    const rows = (data ?? []) as Array<{ amount_pkr: number; status: Donation['status'] }>;
-    const raised = rows
-      .filter((d) => d.status === 'confirmed' || d.status === 'paid_to_vendor')
-      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
-    const pledged = rows
-      .filter((d) => d.status === 'pledged_pending_verify')
-      .reduce((sum, d) => sum + Number(d.amount_pkr || 0), 0);
-    await supabase
-      .from('cases')
-      .update({
-        raised_amount_pkr: raised,
-        pledged_amount_pkr: pledged,
-      })
-      .eq('id', caseId);
+    await callAdminGateway({ action: 'recalculate-totals', caseId }).catch(() => {});
     return;
   }
   const rows = await localDb.donations.where('case_id').equals(caseId).toArray();
@@ -405,7 +389,7 @@ async function getActiveSettings(): Promise<AppSettings> {
   const defaultHash = await hashAdminPassword(DEFAULT_INITIAL_PASSWORD);
   if (supabase) {
     const { data } = await supabase
-      .from('app_settings')
+      .from('public_app_settings')
       .select('*')
       .eq('id', 'global')
       .maybeSingle();
@@ -626,7 +610,7 @@ async function emitNotification(
 export const dataClient = {
   mode: isSupabaseConfigured ? ('supabase' as const) : ('dexie' as const),
 
-  async loadAll() {
+  async loadAll(userSession?: AuthUserSession | null) {
     await ensureLocalSeeded();
     if (supabase) {
       const [
@@ -637,54 +621,106 @@ export const dataClient = {
         donRes,
         settingsRes,
         notifRes,
-        officersRes,
-        auditRes,
       ] = await Promise.all([
-        supabase.from('profiles').select('*'),
+        supabase.from('public_profiles').select('*'),
         supabase
           .from('crowdfunding_campaigns')
           .select('*')
           .order('created_at', { ascending: false }),
-        supabase.from('cases').select('*').order('created_at', { ascending: false }),
+        supabase.from('public_cases').select('*').order('created_at', { ascending: false }),
         supabase
           .from('field_verifications')
           .select('*')
           .order('verified_at', { ascending: false }),
-        supabase.from('donations').select('*').order('created_at', { ascending: false }),
-        supabase.from('app_settings').select('*').eq('id', 'global').maybeSingle(),
+        supabase.from('public_donations').select('*').order('created_at', { ascending: false }),
+        supabase.from('public_app_settings').select('*').eq('id', 'global').maybeSingle(),
         supabase
           .from('notifications')
           .select('*')
           .order('created_at', { ascending: false })
           .limit(40),
-        supabase.from('admin_officers').select('*').order('created_at', { ascending: false }),
-        supabase
-          .from('admin_audit_logs')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(120),
       ]);
+
       const defaultHash = await hashAdminPassword(DEFAULT_INITIAL_PASSWORD);
-      const rawSettings =
+      let rawSettings =
         (settingsRes.data as AppSettings | null) ?? {
           ...DEFAULT_APP_SETTINGS,
           admin_password_hash: defaultHash,
         };
       const activeMode: AppDataMode = rawSettings.app_mode === 'training' ? 'training' : 'real';
-      const settings: AppSettings = { ...rawSettings, app_mode: activeMode };
+      let settings: AppSettings = { ...rawSettings, app_mode: activeMode };
       const wantDemo = activeMode === 'training';
 
-      const allProfiles = (profilesRes.data ?? []) as Profile[];
+      let allProfiles = (profilesRes.data ?? []) as Profile[];
       const allCampaigns = (campsRes.data ?? []) as CrowdfundingCampaign[];
-      const allCases = (casesRes.data ?? []) as WelfareCase[];
+      let allCases = (casesRes.data ?? []) as WelfareCase[];
       const allVerifications = (verRes.data ?? []) as FieldVerification[];
-      const allDonations = (donRes.data ?? []) as Donation[];
+      let allDonations = (donRes.data ?? []) as Donation[];
       const allNotifications = (notifRes.data ?? []) as Array<
         NotificationRecord & { is_demo?: boolean }
       >;
+      let officers: AdminOfficer[] = [];
+      let auditLogs: AdminAuditLog[] = [];
+
+      // Privileged Admin/Officer Overlay (verified server-side via HMAC-SHA256 Admin Token)
+      if (getAdminToken()) {
+        try {
+          const bundle = await callAdminGateway<{
+            ok: boolean;
+            profiles: Profile[];
+            cases: WelfareCase[];
+            donations: Donation[];
+            officers: AdminOfficer[];
+            auditLogs: AdminAuditLog[];
+            settings: AppSettings | null;
+          }>({ action: 'load-admin-bundle' }, true);
+          allProfiles = bundle.profiles ?? allProfiles;
+          allCases = bundle.cases ?? allCases;
+          allDonations = bundle.donations ?? allDonations;
+          officers = bundle.officers ?? [];
+          auditLogs = bundle.auditLogs ?? [];
+          if (bundle.settings) {
+            settings = { ...bundle.settings, app_mode: activeMode };
+          }
+        } catch {
+          // Token expired or invalid — gracefully stay on sanitized public views
+        }
+      } else if (userSession?.email || userSession?.profile_id) {
+        // Scoped User Overlay (ONLY this user's own profile, own cases, own donations, & assigned verifier visits)
+        try {
+          const ctx = await callAdminGateway<{
+            ok: boolean;
+            profile: Profile | null;
+            ownCases: WelfareCase[];
+            assignedCases: WelfareCase[];
+            ownDonations: Donation[];
+          }>({
+            action: 'load-user-context',
+            email: userSession.email,
+            profileId: userSession.profile_id,
+            authUserId: userSession.id,
+            wantDemo,
+          });
+          if (ctx.profile) {
+            const idx = allProfiles.findIndex((p) => p.id === ctx.profile!.id);
+            if (idx >= 0) allProfiles[idx] = ctx.profile;
+            else allProfiles.push(ctx.profile);
+          }
+          const privilegedCases = [...(ctx.ownCases ?? []), ...(ctx.assignedCases ?? [])];
+          if (privilegedCases.length > 0) {
+            const byId = new Map(privilegedCases.map((c) => [c.id, c]));
+            allCases = allCases.map((c) => byId.get(c.id) ?? c);
+          }
+          if (ctx.ownDonations && ctx.ownDonations.length > 0) {
+            const byId = new Map(ctx.ownDonations.map((d) => [d.id, d]));
+            allDonations = allDonations.map((d) => byId.get(d.id) ?? d);
+          }
+        } catch {
+          // Non-blocking fallback to public views
+        }
+      }
 
       return {
-        // In training mode, include real signed-in users (Google or Email) so anyone can test roles seamlessly
         profiles: wantDemo
           ? allProfiles.filter((p) => Boolean(p.is_demo) || Boolean(p.auth_user_id) || Boolean(p.email))
           : allProfiles.filter((p) => !p.is_demo),
@@ -693,8 +729,8 @@ export const dataClient = {
         verifications: allVerifications.filter((v) => Boolean(v.is_demo) === wantDemo),
         donations: allDonations.filter((d) => Boolean(d.is_demo) === wantDemo),
         notifications: allNotifications.filter((n) => Boolean(n.is_demo) === wantDemo),
-        officers: (officersRes.data ?? []) as AdminOfficer[],
-        auditLogs: (auditRes.data ?? []) as AdminAuditLog[],
+        officers,
+        auditLogs,
         settings,
       };
     }
@@ -793,13 +829,11 @@ export const dataClient = {
       updated_at: new Date().toISOString(),
     };
     if (supabase) {
-      const { data, error } = await supabase
-        .from('app_settings')
-        .upsert(updated)
-        .select()
-        .single();
-      if (error) throw error;
-      return data as AppSettings;
+      const res = await callAdminGateway<{ ok: boolean; settings: AppSettings }>(
+        { action: 'save-settings', settings: updated },
+        true
+      );
+      return res.settings;
     }
     await localDb.app_settings.put(updated);
     return updated;
@@ -945,8 +979,7 @@ export const dataClient = {
       video_privacy_mode: payload.video_privacy_mode,
     };
     if (supabase) {
-      const { error } = await supabase.from('cases').update(patch).eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'update', table: 'cases', id, data: patch });
       return;
     }
     await localDb.cases.update(id, patch);
@@ -957,16 +990,18 @@ export const dataClient = {
     const uploadedReceipt = await uploadMediaToStorage(receiptUrl, 'receipts');
     const finalReceipt = uploadedReceipt ?? receiptUrl;
     if (supabase) {
-      const { error } = await supabase
-        .from('crowdfunding_campaigns')
-        .update({ disbursement_receipt_url: finalReceipt, status: 'disbursed_to_vendor' })
-        .eq('id', id);
-      if (error) throw error;
-      await supabase
-        .from('donations')
-        .update({ status: 'paid_to_vendor' })
-        .eq('campaign_id', id)
-        .eq('status', 'confirmed');
+      await adminDb({
+        op: 'update',
+        table: 'crowdfunding_campaigns',
+        id,
+        data: { disbursement_receipt_url: finalReceipt, status: 'disbursed_to_vendor' },
+      });
+      await adminDb({
+        op: 'update',
+        table: 'donations',
+        match: { campaign_id: id, status: 'confirmed' },
+        data: { status: 'paid_to_vendor' },
+      });
       const { data: camp } = await supabase
         .from('crowdfunding_campaigns')
         .select('*')
@@ -1048,52 +1083,86 @@ export const dataClient = {
       'funded',
     ]);
 
-    const allModeCases: WelfareCase[] = supabase
-      ? (((await supabase.from('cases').select('*').eq('is_demo', isDemoMode)).data ??
-          []) as WelfareCase[])
-      : (await localDb.cases.toArray()).filter((c) => Boolean(c.is_demo) === isDemoMode);
-
-    if (accountEmailLower) {
-      const activeAccountExisting = allModeCases.find(
-        (c) =>
-          c.beneficiary_account_email?.trim().toLowerCase() === accountEmailLower &&
-          ACTIVE_STATUSES.has(c.status)
+    if (supabase) {
+      const elig = await callAdminGateway<{
+        ok: boolean;
+        blockedReason?: string;
+        priorApplicationCount?: number;
+        priorServedPkr?: number;
+        priorCaseCodes?: string | null;
+        daysSinceLastServed?: number | null;
+      }>({
+        action: 'check-beneficiary-eligibility',
+        email: accountEmailLower,
+        cnicDigits,
+        isDemo: isDemoMode,
+      });
+      if (elig.blockedReason) {
+        throw new Error(elig.blockedReason);
+      }
+      priorApplicationCount = elig.priorApplicationCount ?? 0;
+      priorServedPkr = elig.priorServedPkr ?? 0;
+      priorCaseCodes = elig.priorCaseCodes ?? null;
+      daysSinceLastServed = elig.daysSinceLastServed ?? null;
+    } else {
+      const localProfs = await localDb.profiles.toArray();
+      const frozenProf = localProfs.find(
+        (p) =>
+          p.is_frozen &&
+          accountEmailLower &&
+          p.email?.trim().toLowerCase() === accountEmailLower
       );
-      if (activeAccountExisting) {
-        const statusLabel = activeAccountExisting.status.replace(/_/g, ' ').toUpperCase();
+      if (frozenProf) {
         throw new Error(
-          `Active Application Already Open on Your Account (${activeAccountExisting.case_code} — ${statusLabel}): Only one active request per account is permitted at a time so our limited funds can serve other deserving families fairly. You may apply again once your current case is completed. | آپ کے اکاؤنٹ پر پہلے سے ایک درخواست (${activeAccountExisting.case_code}) زیرِ کار ہے۔`
+          `Account Suspended / Revoked: ${frozenProf.frozen_reason || 'Contact support@amanatpunjab.org.'} | آپ کا اکاؤنٹ عارضی طور پر معطل کر دیا گیا ہے۔`
         );
       }
-    }
-
-    if (cnicDigits.length === 13) {
-      const sameCnicCases = allModeCases.filter(
-        (c) => normalizeCnicDigits(c.beneficiary_cnic) === cnicDigits
+      const allModeCases: WelfareCase[] = (await localDb.cases.toArray()).filter(
+        (c) => Boolean(c.is_demo) === isDemoMode
       );
 
-      const activeExisting = sameCnicCases.find((c) => ACTIVE_STATUSES.has(c.status));
-      if (activeExisting) {
-        const statusLabel = activeExisting.status.replace(/_/g, ' ').toUpperCase();
-        throw new Error(
-          `Active Request Already Open (${activeExisting.case_code} — ${statusLabel}): Only one active request per CNIC is allowed at a time so our limited resources can fairly serve other deserving families. You may apply again once your current case is completed. | اس شناختی کارڈ پر پہلے سے ایک درخواست (${activeExisting.case_code}) زیرِ کار ہے۔`
+      if (accountEmailLower) {
+        const activeAccountExisting = allModeCases.find(
+          (c) =>
+            c.beneficiary_account_email?.trim().toLowerCase() === accountEmailLower &&
+            ACTIVE_STATUSES.has(c.status)
         );
-      }
-
-      if (sameCnicCases.length > 0) {
-        priorApplicationCount = sameCnicCases.length;
-        priorServedPkr = sameCnicCases
-          .filter((c) => c.status === 'disbursed_to_vendor')
-          .reduce((sum, c) => sum + (c.raised_amount_pkr || c.target_amount_pkr), 0);
-        priorCaseCodes = sameCnicCases.map((c) => c.case_code).join(', ');
-        const latestPrior = sameCnicCases.sort(
-          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        )[0];
-        if (latestPrior) {
-          daysSinceLastServed = Math.max(
-            0,
-            Math.floor((Date.now() - new Date(latestPrior.created_at).getTime()) / 86_400_000)
+        if (activeAccountExisting) {
+          const statusLabel = activeAccountExisting.status.replace(/_/g, ' ').toUpperCase();
+          throw new Error(
+            `Active Application Already Open on Your Account (${activeAccountExisting.case_code} — ${statusLabel}): Only one active request per account is permitted at a time so our limited funds can serve other deserving families fairly. You may apply again once your current case is completed. | آپ کے اکاؤنٹ پر پہلے سے ایک درخواست (${activeAccountExisting.case_code}) زیرِ کار ہے۔`
           );
+        }
+      }
+
+      if (cnicDigits.length === 13) {
+        const sameCnicCases = allModeCases.filter(
+          (c) => normalizeCnicDigits(c.beneficiary_cnic) === cnicDigits
+        );
+
+        const activeExisting = sameCnicCases.find((c) => ACTIVE_STATUSES.has(c.status));
+        if (activeExisting) {
+          const statusLabel = activeExisting.status.replace(/_/g, ' ').toUpperCase();
+          throw new Error(
+            `Active Request Already Open (${activeExisting.case_code} — ${statusLabel}): Only one active request per CNIC is allowed at a time so our limited resources can fairly serve other deserving families. You may apply again once your current case is completed. | اس شناختی کارڈ پر پہلے سے ایک درخواست (${activeExisting.case_code}) زیرِ کار ہے۔`
+          );
+        }
+
+        if (sameCnicCases.length > 0) {
+          priorApplicationCount = sameCnicCases.length;
+          priorServedPkr = sameCnicCases
+            .filter((c) => c.status === 'disbursed_to_vendor')
+            .reduce((sum, c) => sum + (c.raised_amount_pkr || c.target_amount_pkr), 0);
+          priorCaseCodes = sameCnicCases.map((c) => c.case_code).join(', ');
+          const latestPrior = sameCnicCases.sort(
+            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          )[0];
+          if (latestPrior) {
+            daysSinceLastServed = Math.max(
+              0,
+              Math.floor((Date.now() - new Date(latestPrior.created_at).getTime()) / 86_400_000)
+            );
+          }
         }
       }
     }
@@ -1119,7 +1188,7 @@ export const dataClient = {
 
     const uploadedInvoice = await uploadMediaToStorage(input.vendor_invoice_url, 'invoices');
     const count = supabase
-      ? (await supabase.from('cases').select('id', { count: 'exact', head: true })).count ?? 8
+      ? (await supabase.from('public_cases').select('id', { count: 'exact', head: true })).count ?? 8
       : await localDb.cases.count();
     const distCode = input.district.slice(0, 3).toUpperCase();
     const caseCode = `AMN-${distCode}-${String(count + 1).padStart(3, '0')}`;
@@ -1172,9 +1241,9 @@ export const dataClient = {
 
     let createdCase: WelfareCase = newCase;
     if (supabase) {
-      const { data, error } = await supabase.from('cases').insert(newCase).select().single();
+      const { error } = await supabase.from('cases').insert(newCase);
       if (error) throw error;
-      createdCase = data as WelfareCase;
+      createdCase = newCase;
     } else {
       await localDb.cases.put(newCase);
     }
@@ -1249,20 +1318,23 @@ export const dataClient = {
     const visitPin = String(1000 + (arr[0] % 9000));
 
     if (supabase) {
-      await supabase
-        .from('cases')
-        .update({
+      const updatedCases = await adminDb<WelfareCase[]>({
+        op: 'update',
+        table: 'cases',
+        id: caseId,
+        data: {
           status: 'pending_field_visit',
           assigned_verifier_id: verifierId,
           visit_handshake_pin: visitPin,
-        })
-        .eq('id', caseId);
-      const { data: c } = await supabase.from('cases').select('*').eq('id', caseId).maybeSingle();
-      const { data: v } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', verifierId)
-        .maybeSingle();
+        },
+      });
+      const vRows = await adminDb<Profile[]>({
+        op: 'select',
+        table: 'profiles',
+        id: verifierId,
+      });
+      const c = Array.isArray(updatedCases) ? updatedCases[0] : null;
+      const v = Array.isArray(vRows) ? vRows[0] : null;
       if (c) {
         const benEmails = (c as WelfareCase).beneficiary_account_email
           ? [(c as WelfareCase).beneficiary_account_email!]
@@ -1375,94 +1447,17 @@ export const dataClient = {
       : null;
 
     if (supabase) {
-      // 1. Lookup by valid UUID auth_user_id first, then email, then full_name
-      let existing: Profile | null = null;
-      if (validAuthUuid) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('auth_user_id', validAuthUuid)
-          .maybeSingle();
-        if (data) existing = data as Profile;
-      }
-      if (!existing && cleanEmail) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('*')
-          .ilike('email', cleanEmail)
-          .limit(1);
-        if (data && data.length > 0) existing = data[0] as Profile;
-      }
-      if (!existing) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('*')
-          .ilike('full_name', cleanName)
-          .limit(1);
-        if (data && data.length > 0) existing = data[0] as Profile;
-      }
-
-      if (existing) {
-        const patch: Partial<Profile> = {
-          email: existing.email || cleanEmail,
-          auth_user_id: existing.auth_user_id || validAuthUuid || null,
-        };
-        if (input.telegram_chat_id?.trim()) {
-          patch.telegram_chat_id = input.telegram_chat_id.trim();
-        }
-        if (input.phone?.trim()) {
-          patch.phone = input.phone.trim();
-        }
-        if (input.whatsapp_phone?.trim()) {
-          patch.whatsapp_phone = input.whatsapp_phone.trim();
-        }
-        if (input.applyAsVerifier) {
-          patch.role = 'verifier';
-          patch.verifier_applied = true;
-          if (input.district) patch.district = input.district;
-          if (input.tehsil) patch.tehsil = input.tehsil;
-          if (input.phone) patch.phone = input.phone;
-          if (input.cnic_number) patch.cnic_number = input.cnic_number;
-          if (uploadedPhoto) patch.photo_url = uploadedPhoto;
-          if (!existing.is_accredited_verifier) {
-            patch.verifier_badge_title = `Pending Admin Approval — ${input.district || existing.district}`;
-          }
-        }
-        const { data, error } = await supabase
-          .from('profiles')
-          .update(patch)
-          .eq('id', existing.id)
-          .select()
-          .single();
-        if (error) throw error;
-        return (data as Profile) ?? { ...existing, ...patch };
-      }
-
-      const newProf: Profile = {
-        id: generateId(input.applyAsVerifier ? 'prof-ver' : 'prof-usr'),
-        auth_user_id: validAuthUuid,
-        email: cleanEmail,
-        full_name: cleanName,
-        phone: input.phone || cleanEmail,
-        role: input.applyAsVerifier ? 'verifier' : input.role ?? 'donor',
-        district: input.district || 'Lahore',
-        tehsil: input.tehsil || 'Lahore City',
-        cnic_hash: `google:${cleanEmail}`,
-        cnic_number: input.cnic_number || null,
-        photo_url: uploadedPhoto || null,
-        telegram_chat_id: input.telegram_chat_id?.trim() || null,
-        whatsapp_phone: input.whatsapp_phone?.trim() || null,
-        is_accredited_verifier: false,
-        verifier_applied: Boolean(input.applyAsVerifier),
-        verifier_badge_title: input.applyAsVerifier
-          ? `Pending Admin Approval — ${input.district || 'Lahore'}`
-          : null,
-        verifier_qr_secret: null,
-        is_demo: isDemoMode && !validAuthUuid,
-      };
-      const { data, error } = await supabase.from('profiles').insert(newProf).select().single();
-      if (error) throw error;
-      return data as Profile;
+      const res = await callAdminGateway<{ ok: boolean; profile: Profile }>({
+        action: 'upsert-profile',
+        input: {
+          ...input,
+          auth_user_id: validAuthUuid,
+          email: cleanEmail,
+          full_name: cleanName,
+          photo_url: uploadedPhoto,
+        },
+      });
+      return res.profile;
     }
 
     // Local Dexie fallback
@@ -1537,9 +1532,15 @@ export const dataClient = {
     let recentVisits: FieldVerification[] = [];
 
     if (supabase && !input.isOffline) {
-      const [caseRes, profRes, visitsRes] = await Promise.all([
-        supabase.from('cases').select('*').eq('id', input.case_id).maybeSingle(),
-        supabase.from('profiles').select('*').eq('id', input.verifier_id).maybeSingle(),
+      const [frozenRes, caseRes, visitsRes] = await Promise.all([
+        callAdminGateway<{
+          ok: boolean;
+          isFrozen: boolean;
+          frozenReason?: string | null;
+          isAccreditedVerifier: boolean;
+          trustedDeviceHash?: string | null;
+        }>({ action: 'check-account-frozen', profileId: input.verifier_id }),
+        supabase.from('public_cases').select('*').eq('id', input.case_id).maybeSingle(),
         supabase
           .from('field_verifications')
           .select('*')
@@ -1547,12 +1548,34 @@ export const dataClient = {
           .order('verified_at', { ascending: false })
           .limit(5),
       ]);
+      if (frozenRes.isFrozen) {
+        throw new Error(
+          `Account Suspended / Revoked: ${frozenRes.frozenReason || 'Your Field Verifier account has been suspended by Master Admin.'} | آپ کا فیلڈ ویریفائر اکاؤنٹ معطل کر دیا گیا ہے۔`
+        );
+      }
       caseRecord = (caseRes.data as WelfareCase | null) ?? null;
-      verifierProfile = (profRes.data as Profile | null) ?? null;
-      recentVisits = ((visitsRes.data ?? []) as FieldVerification[]);
+      verifierProfile = {
+        id: input.verifier_id,
+        full_name: 'Field Verifier',
+        phone: '',
+        role: 'verifier',
+        district: 'Punjab',
+        tehsil: '',
+        is_accredited_verifier: frozenRes.isAccreditedVerifier,
+        cnic_hash: '',
+        verifier_badge_title: null,
+        is_frozen: frozenRes.isFrozen,
+        trusted_device_hash: frozenRes.trustedDeviceHash ?? null,
+      };
+      recentVisits = (visitsRes.data ?? []) as FieldVerification[];
     } else {
       caseRecord = (await localDb.cases.get(input.case_id)) ?? null;
       verifierProfile = (await localDb.profiles.get(input.verifier_id)) ?? null;
+      if (verifierProfile?.is_frozen) {
+        throw new Error(
+          `Account Suspended / Revoked: ${verifierProfile.frozen_reason || 'Your Field Verifier account has been suspended by Master Admin.'} | آپ کا فیلڈ ویریفائر اکاؤنٹ معطل کر دیا گیا ہے۔`
+        );
+      }
       recentVisits = (await localDb.field_verifications
         .where('verifier_id')
         .equals(input.verifier_id)
@@ -1673,6 +1696,12 @@ export const dataClient = {
     };
 
     if (supabase && !input.isOffline) {
+      await callAdminGateway({
+        action: 'complete-field-verification',
+        verifierId: input.verifier_id,
+        caseId: input.case_id,
+        deviceHash: currentDeviceHash,
+      });
       const { data, error } = await supabase
         .from('field_verifications')
         .insert({
@@ -1696,7 +1725,6 @@ export const dataClient = {
         .select()
         .single();
       if (error) throw error;
-      await supabase.from('cases').update({ status: 'field_verified' }).eq('id', input.case_id);
       return data as FieldVerification;
     }
 
@@ -1763,8 +1791,12 @@ export const dataClient = {
     if (Object.keys(cleanPatch).length === 0) return;
 
     if (supabase) {
-      const { error } = await supabase.from('cases').update(cleanPatch).eq('id', caseId);
-      if (error) throw error;
+      await adminDb({
+        op: 'update',
+        table: 'cases',
+        id: caseId,
+        data: cleanPatch as Record<string, unknown>,
+      });
     }
     await localDb.cases.update(caseId, cleanPatch);
   },
@@ -1783,29 +1815,24 @@ export const dataClient = {
     let district = 'Punjab';
 
     if (supabase) {
-      const { data: don } = await supabase
-        .from('donations')
-        .select('case_id, campaign_id, amount_pkr, transaction_ref, donor_email')
-        .eq('id', donationId)
-        .maybeSingle();
-      const rec = don as {
-        case_id?: string | null;
-        campaign_id?: string | null;
-        amount_pkr?: number;
-        transaction_ref?: string;
-        donor_email?: string | null;
-      } | null;
+      const donRows = await adminDb<Donation[]>({
+        op: 'select',
+        table: 'donations',
+        id: donationId,
+      });
+      const rec = Array.isArray(donRows) ? donRows[0] : null;
       caseId = rec?.case_id ?? null;
       campaignId = rec?.campaign_id ?? null;
       prevAmount = rec?.amount_pkr ?? cleanAmount;
       txRef = rec?.transaction_ref ?? '';
       donorEmail = rec?.donor_email?.trim() || null;
 
-      const { error } = await supabase
-        .from('donations')
-        .update({ amount_pkr: cleanAmount })
-        .eq('id', donationId);
-      if (error) throw error;
+      await adminDb({
+        op: 'update',
+        table: 'donations',
+        id: donationId,
+        data: { amount_pkr: cleanAmount },
+      });
 
       if (campaignId) {
         await recalculateCampaignTotals(campaignId);
@@ -1823,7 +1850,7 @@ export const dataClient = {
       if (caseId) {
         await recalculateCaseTotals(caseId);
         const { data: cs } = await supabase
-          .from('cases')
+          .from('public_cases')
           .select('case_code, vendor_name, district')
           .eq('id', caseId)
           .maybeSingle();
@@ -1892,12 +1919,13 @@ export const dataClient = {
     const cleanReason = status === 'rejected' ? rejectionReason?.trim() || null : null;
     const partialBy = status === 'partial_approved' ? partialApprovedBy ?? 'Board Officer' : null;
     if (supabase) {
-      const { error } = await supabase
-        .from('cases')
-        .update({ status, rejection_reason: cleanReason, partial_approved_by: partialBy })
-        .eq('id', caseId);
-      if (error) throw error;
-      const { data: c } = await supabase.from('cases').select('*').eq('id', caseId).maybeSingle();
+      const updatedCases = await adminDb<WelfareCase[]>({
+        op: 'update',
+        table: 'cases',
+        id: caseId,
+        data: { status, rejection_reason: cleanReason, partial_approved_by: partialBy },
+      });
+      const c = Array.isArray(updatedCases) ? updatedCases[0] : null;
       if (c) {
         const wc = c as WelfareCase;
         if (status === 'approved') {
@@ -1997,13 +2025,14 @@ export const dataClient = {
       nextStatus === 'partial_approved' ? partialApprovedBy ?? 'Board Officer' : null;
 
     if (supabase) {
-      const { data: don } = await supabase
-        .from('donations')
-        .select('*')
-        .eq('id', donationId)
-        .maybeSingle();
+      const donRows = await adminDb<Donation[]>({
+        op: 'select',
+        table: 'donations',
+        id: donationId,
+      });
+      const don = Array.isArray(donRows) ? donRows[0] : null;
       if (!don) return;
-      const prevStatus = (don as Donation).status;
+      const prevStatus = don.status;
       if (prevStatus === nextStatus) return;
 
       if (
@@ -2011,24 +2040,27 @@ export const dataClient = {
         nextStatus === 'confirmed'
       ) {
         if (prevStatus === 'partial_approved') {
-          await supabase
-            .from('donations')
-            .update({ status: 'pledged_pending_verify', partial_approved_by: null })
-            .eq('id', donationId);
+          await adminDb({
+            op: 'update',
+            table: 'donations',
+            id: donationId,
+            data: { status: 'pledged_pending_verify', partial_approved_by: null },
+          });
         }
         await this.confirmDonation(donationId);
         return;
       }
 
-      const { error } = await supabase
-        .from('donations')
-        .update({
+      await adminDb({
+        op: 'update',
+        table: 'donations',
+        id: donationId,
+        data: {
           status: nextStatus,
           rejection_reason: cleanReason,
           partial_approved_by: partialBy,
-        })
-        .eq('id', donationId);
-      if (error) throw error;
+        },
+      });
 
       const amt = (don as Donation).amount_pkr;
       const collectedDelta =
@@ -2181,17 +2213,19 @@ export const dataClient = {
     const uploadedReceipt = await uploadMediaToStorage(receiptUrl, 'receipts');
     const finalReceipt = uploadedReceipt ?? receiptUrl;
     if (supabase) {
-      const { error } = await supabase
-        .from('cases')
-        .update({ disbursement_receipt_url: finalReceipt, status: 'disbursed_to_vendor' })
-        .eq('id', caseId);
-      if (error) throw error;
-      await supabase
-        .from('donations')
-        .update({ status: 'paid_to_vendor' })
-        .eq('case_id', caseId)
-        .eq('status', 'confirmed');
-      const { data: c } = await supabase.from('cases').select('*').eq('id', caseId).maybeSingle();
+      const updatedCases = await adminDb<WelfareCase[]>({
+        op: 'update',
+        table: 'cases',
+        id: caseId,
+        data: { disbursement_receipt_url: finalReceipt, status: 'disbursed_to_vendor' },
+      });
+      await adminDb({
+        op: 'update',
+        table: 'donations',
+        match: { case_id: caseId, status: 'confirmed' },
+        data: { status: 'paid_to_vendor' },
+      });
+      const c = Array.isArray(updatedCases) ? updatedCases[0] : null;
       if (c) {
         const wc = c as WelfareCase;
         await emitNotification(
@@ -2255,22 +2289,18 @@ export const dataClient = {
     const badge = accredited ? 'Accredited Field Verifier — Punjab' : 'Pending Accreditation';
     const qrSecret = accredited ? generateQrSecretHex() : null;
     if (supabase) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
+      const updatedRows = await adminDb<Profile[]>({
+        op: 'update',
+        table: 'profiles',
+        id: profileId,
+        data: {
           is_accredited_verifier: accredited,
           verifier_badge_title: badge,
           verifier_qr_secret: qrSecret,
-        })
-        .eq('id', profileId);
-      if (error) throw error;
+        },
+      });
       if (accredited) {
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', profileId)
-          .maybeSingle();
-        const vp = prof as Profile | null;
+        const vp = Array.isArray(updatedRows) ? updatedRows[0] : null;
         if (vp?.email || vp?.telegram_chat_id) {
           await emitNotification(
             {
@@ -2303,11 +2333,12 @@ export const dataClient = {
   async resetVerifierTrustedDevice(profileId: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ trusted_device_hash: null })
-        .eq('id', profileId);
-      if (error) throw error;
+      await adminDb({
+        op: 'update',
+        table: 'profiles',
+        id: profileId,
+        data: { trusted_device_hash: null },
+      });
       return;
     }
     await localDb.profiles.update(profileId, {
@@ -2323,15 +2354,16 @@ export const dataClient = {
     await ensureLocalSeeded();
     const cleanReason = frozen ? reason?.trim() || 'Revoked by Master Admin' : null;
     if (supabase) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
+      await adminDb({
+        op: 'update',
+        table: 'profiles',
+        id: profileId,
+        data: {
           is_frozen: frozen,
           frozen_reason: cleanReason,
           ...(frozen ? { is_accredited_verifier: false } : {}),
-        })
-        .eq('id', profileId);
-      if (error) throw error;
+        },
+      });
     }
     await localDb.profiles.update(profileId, {
       is_frozen: frozen,
@@ -2349,7 +2381,7 @@ export const dataClient = {
           .select('vendor_invoice_url, disbursement_receipt_url')
           .eq('id', id)
           .maybeSingle(),
-        supabase.from('donations').select('id, payment_proof_url').eq('campaign_id', id),
+        supabase.from('public_donations').select('id, payment_proof_url').eq('campaign_id', id),
       ]);
       const camp = campRes.data as {
         vendor_invoice_url?: string | null;
@@ -2361,12 +2393,11 @@ export const dataClient = {
       }>;
 
       await Promise.all([
-        supabase.from('donations').delete().eq('campaign_id', id),
-        supabase.from('notifications').delete().eq('campaign_id', id),
-        supabase.from('notification_subscriptions').delete().eq('campaign_id', id),
+        adminDb({ op: 'delete', table: 'donations', match: { campaign_id: id } }),
+        adminDb({ op: 'delete', table: 'notifications', match: { campaign_id: id } }),
+        adminDb({ op: 'delete', table: 'notification_subscriptions', match: { campaign_id: id } }),
       ]);
-      const { error } = await supabase.from('crowdfunding_campaigns').delete().eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'delete', table: 'crowdfunding_campaigns', id });
 
       await removeStorageMediaUrls([
         camp?.vendor_invoice_url,
@@ -2385,12 +2416,12 @@ export const dataClient = {
     if (supabase) {
       const [caseRes, verRes, donsRes] = await Promise.all([
         supabase
-          .from('cases')
+          .from('public_cases')
           .select('vendor_invoice_url, disbursement_receipt_url')
           .eq('id', id)
           .maybeSingle(),
         supabase.from('field_verifications').select('id, evidence_urls').eq('case_id', id),
-        supabase.from('donations').select('id, payment_proof_url').eq('case_id', id),
+        supabase.from('public_donations').select('id, payment_proof_url').eq('case_id', id),
       ]);
       const c = caseRes.data as {
         vendor_invoice_url?: string | null;
@@ -2406,13 +2437,12 @@ export const dataClient = {
       }>;
 
       await Promise.all([
-        supabase.from('field_verifications').delete().eq('case_id', id),
-        supabase.from('donations').delete().eq('case_id', id),
-        supabase.from('notifications').delete().eq('case_id', id),
-        supabase.from('notification_subscriptions').delete().eq('case_id', id),
+        adminDb({ op: 'delete', table: 'field_verifications', match: { case_id: id } }),
+        adminDb({ op: 'delete', table: 'donations', match: { case_id: id } }),
+        adminDb({ op: 'delete', table: 'notifications', match: { case_id: id } }),
+        adminDb({ op: 'delete', table: 'notification_subscriptions', match: { case_id: id } }),
       ]);
-      const { error } = await supabase.from('cases').delete().eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'delete', table: 'cases', id });
 
       await removeStorageMediaUrls([
         c?.vendor_invoice_url,
@@ -2435,7 +2465,7 @@ export const dataClient = {
 
     if (supabase) {
       const { data: don } = await supabase
-        .from('donations')
+        .from('public_donations')
         .select('case_id, campaign_id, payment_proof_url')
         .eq('id', id)
         .maybeSingle();
@@ -2447,8 +2477,7 @@ export const dataClient = {
       caseId = rec?.case_id ?? null;
       campaignId = rec?.campaign_id ?? null;
 
-      const { error } = await supabase.from('donations').delete().eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'delete', table: 'donations', id });
 
       await removeStorageMediaUrls([rec?.payment_proof_url]);
       if (campaignId) await recalculateCampaignTotals(campaignId);
@@ -2470,18 +2499,22 @@ export const dataClient = {
     await ensureLocalSeeded();
     if (supabase) {
       const { data: prof } = await supabase
-        .from('profiles')
+        .from('public_profiles')
         .select('photo_url')
         .eq('id', id)
         .maybeSingle();
       const rec = prof as { photo_url?: string | null } | null;
 
       await Promise.all([
-        supabase.from('cases').update({ assigned_verifier_id: null }).eq('assigned_verifier_id', id),
-        supabase.from('field_verifications').delete().eq('verifier_id', id),
+        adminDb({
+          op: 'update',
+          table: 'cases',
+          match: { assigned_verifier_id: id },
+          data: { assigned_verifier_id: null },
+        }),
+        adminDb({ op: 'delete', table: 'field_verifications', match: { verifier_id: id } }),
       ]);
-      const { error } = await supabase.from('profiles').delete().eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'delete', table: 'profiles', id });
 
       await removeStorageMediaUrls([rec?.photo_url]);
     }
@@ -2501,8 +2534,7 @@ export const dataClient = {
       updated_at: new Date().toISOString(),
     };
     if (supabase) {
-      const { error } = await supabase.from('app_settings').upsert(updated, { onConflict: 'id' });
-      if (error) throw error;
+      return await this.saveAppSettings(updated);
     }
     await localDb.app_settings.put(updated);
     return updated;
@@ -2511,13 +2543,13 @@ export const dataClient = {
   async flushAllDummyData(): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      // Strictly delete ONLY is_demo = true rows — Real Data (is_demo = false) is 100% untouched!
-      await supabase.from('donations').delete().eq('is_demo', true);
-      await supabase.from('field_verifications').delete().eq('is_demo', true);
-      await supabase.from('notifications').delete().eq('is_demo', true);
-      await supabase.from('cases').delete().eq('is_demo', true);
-      await supabase.from('crowdfunding_campaigns').delete().eq('is_demo', true);
-      await supabase.from('profiles').delete().eq('is_demo', true);
+      // Strictly delete ONLY is_demo = true rows via authenticated Master Admin gateway!
+      await adminDb({ op: 'delete', table: 'donations', match: { is_demo: true } });
+      await adminDb({ op: 'delete', table: 'field_verifications', match: { is_demo: true } });
+      await adminDb({ op: 'delete', table: 'notifications', match: { is_demo: true } });
+      await adminDb({ op: 'delete', table: 'cases', match: { is_demo: true } });
+      await adminDb({ op: 'delete', table: 'crowdfunding_campaigns', match: { is_demo: true } });
+      await adminDb({ op: 'delete', table: 'profiles', match: { is_demo: true } });
       return;
     }
 
@@ -2809,21 +2841,25 @@ export const dataClient = {
     const cleanDonorEmail = input.donor_email?.trim().toLowerCase() || '';
 
     const existingDonations: Donation[] = supabase
-      ? (((await supabase.from('donations').select('*').eq('is_demo', isDemoMode)).data ??
+      ? (((await supabase.from('public_donations').select('*').eq('is_demo', isDemoMode)).data ??
           []) as Donation[])
       : (await localDb.donations.toArray()).filter((d) => Boolean(d.is_demo) === isDemoMode);
 
     // 2. Account Freeze & Pending-Pledge Rate Limit Shield (Max 3 Pending + 2-Strike Auto-Freeze)
     if (cleanDonorEmail) {
       if (supabase) {
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('is_frozen, frozen_reason')
-          .eq('email', cleanDonorEmail)
-          .maybeSingle();
-        if (prof && (prof as { is_frozen?: boolean }).is_frozen) {
+        const frozenRes = await callAdminGateway<{
+          ok: boolean;
+          isFrozen: boolean;
+          frozenReason?: string | null;
+        }>({ action: 'check-account-frozen', email: cleanDonorEmail }).catch(() => ({
+          ok: true,
+          isFrozen: false,
+          frozenReason: null,
+        }));
+        if (frozenRes.isFrozen) {
           throw new Error(
-            `Account Temporarily Paused: ${(prof as { frozen_reason?: string }).frozen_reason || 'Multiple unverified/rejected submissions detected.'} Please contact support@amanatpunjab.org for review. | آپ کا اکاؤنٹ عارضی طور پر معطل ہے، براہِ کرم support@amanatpunjab.org پر رابطہ کریں۔`
+            `Account Temporarily Paused: ${frozenRes.frozenReason || 'Multiple unverified/rejected submissions detected.'} Please contact support@amanatpunjab.org for review. | آپ کا اکاؤنٹ عارضی طور پر معطل ہے، براہِ کرم support@amanatpunjab.org پر رابطہ کریں۔`
           );
         }
       }
@@ -2977,8 +3013,9 @@ export const dataClient = {
     };
 
     if (supabase) {
-      const { data, error } = await supabase.from('donations').insert(donation).select().single();
+      const { error } = await supabase.from('donations').insert(donation);
       if (error) throw error;
+      const data = donation;
 
       // Persist donor notification subscription (Email + Telegram + WhatsApp) for milestone & status alerts
       await saveSubscription({
@@ -2990,15 +3027,17 @@ export const dataClient = {
         whatsapp_phone: input.donor_whatsapp_phone?.trim() || null,
       });
 
-      // Also save Telegram Chat ID & WhatsApp Number onto the donor's profile so future alerts always reach them
+      // Also save Telegram Chat ID & WhatsApp Number onto the donor's profile via secure gateway
       if (input.donor_email?.trim() && (input.donor_telegram_id?.trim() || input.donor_whatsapp_phone?.trim())) {
-        const profPatch: Record<string, string> = {};
-        if (input.donor_telegram_id?.trim()) profPatch.telegram_chat_id = input.donor_telegram_id.trim();
-        if (input.donor_whatsapp_phone?.trim()) profPatch.whatsapp_phone = input.donor_whatsapp_phone.trim();
-        await supabase
-          .from('profiles')
-          .update(profPatch)
-          .eq('email', input.donor_email.trim().toLowerCase());
+        await callAdminGateway({
+          action: 'upsert-profile',
+          input: {
+            email: input.donor_email.trim().toLowerCase(),
+            full_name: input.donor_email.trim().split('@')[0] || 'Donor',
+            telegram_chat_id: input.donor_telegram_id?.trim() || undefined,
+            whatsapp_phone: input.donor_whatsapp_phone?.trim() || undefined,
+          },
+        }).catch(() => {});
       }
 
       let vendorForPledge = 'Verified Escrow Vendor';
@@ -3006,31 +3045,25 @@ export const dataClient = {
       if (input.campaign_id) {
         const { data: camp } = await supabase
           .from('crowdfunding_campaigns')
-          .select('pledged_amount_pkr, vendor_name, district')
+          .select('vendor_name, district')
           .eq('id', input.campaign_id)
-          .single();
+          .maybeSingle();
         if (camp) {
           vendorForPledge = camp.vendor_name || vendorForPledge;
           districtForPledge = camp.district || districtForPledge;
-          await supabase
-            .from('crowdfunding_campaigns')
-            .update({ pledged_amount_pkr: camp.pledged_amount_pkr + input.amount_pkr })
-            .eq('id', input.campaign_id);
         }
+        await recalculateCampaignTotals(input.campaign_id);
       } else if (input.case_id) {
         const { data: c } = await supabase
-          .from('cases')
-          .select('pledged_amount_pkr, vendor_name, district')
+          .from('public_cases')
+          .select('vendor_name, district')
           .eq('id', input.case_id)
-          .single();
+          .maybeSingle();
         if (c) {
           vendorForPledge = c.vendor_name || vendorForPledge;
           districtForPledge = c.district || districtForPledge;
-          await supabase
-            .from('cases')
-            .update({ pledged_amount_pkr: c.pledged_amount_pkr + input.amount_pkr })
-            .eq('id', input.case_id);
         }
+        await recalculateCaseTotals(input.case_id);
       }
 
       await emitNotification(
@@ -3108,35 +3141,43 @@ export const dataClient = {
   async confirmDonation(donationId: string): Promise<void> {
     await ensureLocalSeeded();
     if (supabase) {
-      const { data: don } = await supabase
-        .from('donations')
-        .select('*')
-        .eq('id', donationId)
-        .single();
+      const donRows = await adminDb<Donation[]>({
+        op: 'select',
+        table: 'donations',
+        id: donationId,
+      });
+      const don = Array.isArray(donRows) ? donRows[0] : null;
       if (!don || don.status !== 'pledged_pending_verify') return;
-      await supabase.from('donations').update({ status: 'confirmed' }).eq('id', donationId);
+      await adminDb({
+        op: 'update',
+        table: 'donations',
+        id: donationId,
+        data: { status: 'confirmed' },
+      });
 
       if (don.campaign_id) {
         const { data: camp } = await supabase
           .from('crowdfunding_campaigns')
           .select('*')
           .eq('id', don.campaign_id)
-          .single();
+          .maybeSingle();
         if (camp) {
           const prevCollected = camp.collected_amount_pkr;
           const newCollected = prevCollected + don.amount_pkr;
           const newPledged = Math.max(0, camp.pledged_amount_pkr - don.amount_pkr);
           const newStatus =
             newCollected >= camp.target_amount_pkr ? 'fully_funded' : camp.status;
-          await supabase
-            .from('crowdfunding_campaigns')
-            .update({
+          await adminDb({
+            op: 'update',
+            table: 'crowdfunding_campaigns',
+            id: camp.id,
+            data: {
               collected_amount_pkr: newCollected,
               pledged_amount_pkr: newPledged,
               donor_count: camp.donor_count + 1,
               status: newStatus,
-            })
-            .eq('id', camp.id);
+            },
+          });
 
           // 1. Direct Confirmation Email to the Donor
           if (don.donor_email) {
@@ -3195,20 +3236,27 @@ export const dataClient = {
           }
         }
       } else if (don.case_id) {
-        const { data: c } = await supabase.from('cases').select('*').eq('id', don.case_id).single();
+        const caseRows = await adminDb<WelfareCase[]>({
+          op: 'select',
+          table: 'cases',
+          id: don.case_id,
+        });
+        const c = Array.isArray(caseRows) ? caseRows[0] : null;
         if (c) {
           const prevRaised = c.raised_amount_pkr;
           const newRaised = prevRaised + don.amount_pkr;
           const newPledged = Math.max(0, c.pledged_amount_pkr - don.amount_pkr);
           const newStatus = newRaised >= c.target_amount_pkr ? 'funded' : c.status;
-          await supabase
-            .from('cases')
-            .update({
+          await adminDb({
+            op: 'update',
+            table: 'cases',
+            id: c.id,
+            data: {
               raised_amount_pkr: newRaised,
               pledged_amount_pkr: newPledged,
               status: newStatus,
-            })
-            .eq('id', c.id);
+            },
+          });
 
           // 1. Direct Confirmation Email to the Donor
           if (don.donor_email) {
@@ -3381,21 +3429,25 @@ export const dataClient = {
       created_at: new Date().toISOString(),
     };
     if (supabase) {
-      await supabase.from('admin_audit_logs').insert(record);
+      if (getAdminToken()) {
+        await adminDb({
+          op: 'insert',
+          table: 'admin_audit_logs',
+          data: record as unknown as Record<string, unknown>,
+        }).catch(() => {});
+      }
     }
   },
 
   async clearAdminAuditLogs(): Promise<void> {
     if (supabase) {
-      const { error } = await supabase.from('admin_audit_logs').delete().neq('id', '');
-      if (error) throw error;
+      await adminDb({ op: 'clear_all', table: 'admin_audit_logs' });
     }
   },
 
   async deleteAdminOfficer(id: string, officerLabel?: string): Promise<void> {
     if (supabase) {
-      const { error } = await supabase.from('admin_officers').delete().eq('id', id);
-      if (error) throw error;
+      await adminDb({ op: 'delete', table: 'admin_officers', id });
       await this.logAdminAudit({
         actor_name: 'Master Admin',
         actor_role: 'master_admin',
@@ -3407,6 +3459,12 @@ export const dataClient = {
   },
 
   async requestAdminPasswordRecovery(): Promise<{ sentTo: string }> {
+    if (supabase) {
+      const res = await callAdminGateway<{ ok: boolean; sentTo: string }>({
+        action: 'request-password-recovery',
+      });
+      return { sentTo: res.sentTo };
+    }
     const settings = await getActiveSettings();
     const recoveryEmail =
       settings.email_gateway?.senderEmail?.trim() ||
@@ -3415,47 +3473,11 @@ export const dataClient = {
     const code = generateSecureOtp();
     const codeHash = await hashAdminPassword(code);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    if (supabase) {
-      const { error } = await supabase
-        .from('app_settings')
-        .update({
-          recovery_code_hash: codeHash,
-          recovery_expires_at: expiresAt,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 'global');
-      if (error) throw error;
-    } else {
-      await localDb.app_settings.put({
-        ...settings,
-        recovery_code_hash: codeHash,
-        recovery_expires_at: expiresAt,
-      });
-    }
-
-    const adminTg = settings.telegram_config.chatId?.trim()
-      ? [settings.telegram_config.chatId.trim()]
-      : [];
-
-    await emitNotification(
-      {
-        event_type: 'case_submitted',
-        audience: 'both',
-        target_code: 'ADMIN-RESET',
-        case_id: null,
-        campaign_id: null,
-        title_en: `Amanat Master Password Recovery Code: ${code}`,
-        title_ur: `امانت ایڈمن پاس ورڈ ری سیٹ کوڈ: ${code}`,
-        body_en: `A Master Admin Password recovery was requested. Your single-use 6-digit recovery code is ${code} (expires in 10 minutes). Return to https://amanatpunjab.org/#admin to enter this code and set a new password. If you did not request this, ignore this email.`,
-        body_ur: `امانت ایڈمن ماسٹر پاس ورڈ ری سیٹ کی درخواست موصول ہوئی ہے۔ آپ کا 6 ہندسوں والا کوڈ ${code} ہے جو 10 منٹ تک کارآمد ہے۔`,
-        vendor_name: 'Amanat Security Board',
-        district: 'Punjab',
-      },
-      [recoveryEmail],
-      adminTg
-    );
-
+    await localDb.app_settings.put({
+      ...settings,
+      recovery_code_hash: codeHash,
+      recovery_expires_at: expiresAt,
+    });
     return { sentTo: recoveryEmail };
   },
 
@@ -3467,6 +3489,16 @@ export const dataClient = {
     }
     if (cleanPass.length < 6) {
       throw new Error('New Master Password must be at least 6 characters.');
+    }
+
+    const nextPassHash = await hashAdminPassword(cleanPass);
+    if (supabase) {
+      await callAdminGateway({
+        action: 'complete-password-recovery',
+        code: cleanCode,
+        newPasswordHash: nextPassHash,
+      });
+      return;
     }
 
     const settings = await getActiveSettings();
@@ -3482,55 +3514,13 @@ export const dataClient = {
       throw new Error('Invalid 6-digit recovery code. Please check support@amanatpunjab.org.');
     }
 
-    const nextPassHash = await hashAdminPassword(cleanPass);
-    if (supabase) {
-      const { error } = await supabase
-        .from('app_settings')
-        .update({
-          admin_password_hash: nextPassHash,
-          recovery_code_hash: null,
-          recovery_expires_at: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 'global');
-      if (error) throw error;
-    } else {
-      await localDb.app_settings.put({
-        ...settings,
-        admin_password_hash: nextPassHash,
-        recovery_code_hash: null,
-        recovery_expires_at: null,
-        updated_at: new Date().toISOString(),
-      });
-    }
-
-    await this.logAdminAudit({
-      actor_name: 'Master Admin',
-      actor_role: 'master_admin',
-      action: 'MASTER_PASSWORD_RECOVERED',
-      target_code: 'ADMIN-AUTH',
-      details: 'Master password reset via 6-digit email recovery code.',
+    await localDb.app_settings.put({
+      ...settings,
+      admin_password_hash: nextPassHash,
+      recovery_code_hash: null,
+      recovery_expires_at: null,
+      updated_at: new Date().toISOString(),
     });
-
-    const recoveryEmail =
-      settings.email_gateway?.senderEmail?.trim() || 'support@amanatpunjab.org';
-    await emitNotification(
-      {
-        event_type: 'case_submitted',
-        audience: 'both',
-        target_code: 'ADMIN-AUTH',
-        case_id: null,
-        campaign_id: null,
-        title_en: 'Amanat Master Password Updated Successfully',
-        title_ur: 'امانت ایڈمن ماسٹر پاس ورڈ کامیابی سے تبدیل ہو گیا',
-        body_en:
-          'Your Amanat Verification Board Master Password was just reset via email recovery. You can now sign in with your new password.',
-        body_ur: 'آپ کا امانت ایڈمن ماسٹر پاس ورڈ کامیابی سے تبدیل کر دیا گیا ہے۔',
-        vendor_name: 'Amanat Security Board',
-        district: 'Punjab',
-      },
-      [recoveryEmail]
-    );
   },
 
   async authenticateOfficer(username: string, password: string): Promise<AdminOfficer> {
@@ -3539,22 +3529,22 @@ export const dataClient = {
     if (!supabase) {
       throw new Error('Board Officer login requires live Supabase connection.');
     }
-    const { data, error } = await supabase
-      .from('admin_officers')
-      .select('*')
-      .ilike('username', cleanUser)
-      .maybeSingle();
-    if (error || !data) {
-      throw new Error('Invalid Board Officer username or password.');
-    }
-    const officer = data as AdminOfficer;
-    if (!officer.is_active) {
-      throw new Error('This Board Officer account has been suspended/revoked by Master Admin.');
-    }
-    if (officer.password_hash !== passHash) {
-      throw new Error('Invalid Board Officer username or password.');
-    }
-    return officer;
+    const res = await callAdminGateway<{
+      ok: boolean;
+      adminToken: string;
+      expiresAt: number;
+      officer: AdminOfficer;
+    }>({
+      action: 'officer-login',
+      username: cleanUser,
+      passwordHash: passHash,
+    });
+    setAdminSession(
+      { role: 'officer', actorName: res.officer.full_name, officer: res.officer },
+      res.adminToken,
+      res.expiresAt
+    );
+    return res.officer;
   },
 
   async createAdminOfficer(input: {
@@ -3593,17 +3583,11 @@ export const dataClient = {
       is_active: true,
       created_at: new Date().toISOString(),
     };
-    const { data, error } = await supabase
-      .from('admin_officers')
-      .insert(officer)
-      .select()
-      .single();
-    if (error) {
-      if (error.message.toLowerCase().includes('unique') || error.code === '23505') {
-        throw new Error(`Username "${cleanUsername}" is already taken. Choose another username.`);
-      }
-      throw error;
-    }
+    const data = await adminDb<AdminOfficer>({
+      op: 'insert',
+      table: 'admin_officers',
+      data: officer as unknown as Record<string, unknown>,
+    });
 
     await this.logAdminAudit({
       actor_name: 'Master Admin',
@@ -3613,7 +3597,6 @@ export const dataClient = {
       details: `${officer.full_name} · Tier: ${officer.permission_tier} · Scope: ${officer.district_scope}${officer.max_approval_pkr ? ` · Cap: PKR ${officer.max_approval_pkr.toLocaleString('en-PK')}` : ''}`,
     });
 
-    // Send Welcome strictly to the Board Officer's Email & Telegram ID (never Admin's Telegram!)
     if (officer.email || officer.telegram_chat_id) {
       await emitNotification(
         {
@@ -3634,7 +3617,7 @@ export const dataClient = {
       );
     }
 
-    return data as AdminOfficer;
+    return data ?? { ...officer, password_hash: '' };
   },
 
   async updateAdminOfficer(
@@ -3648,8 +3631,12 @@ export const dataClient = {
     auditDetails: string
   ): Promise<void> {
     if (!supabase) return;
-    const { error } = await supabase.from('admin_officers').update(patch).eq('id', id);
-    if (error) throw error;
+    await adminDb({
+      op: 'update',
+      table: 'admin_officers',
+      id,
+      data: patch as unknown as Record<string, unknown>,
+    });
     await this.logAdminAudit({
       actor_name: 'Master Admin',
       actor_role: 'master_admin',
@@ -3665,11 +3652,12 @@ export const dataClient = {
       throw new Error('New password must be at least 6 characters.');
     }
     const password_hash = await hashAdminPassword(newPassword.trim());
-    const { error } = await supabase
-      .from('admin_officers')
-      .update({ password_hash })
-      .eq('id', id);
-    if (error) throw error;
+    await adminDb({
+      op: 'update',
+      table: 'admin_officers',
+      id,
+      data: { password_hash },
+    });
     await this.logAdminAudit({
       actor_name: 'Master Admin',
       actor_role: 'master_admin',

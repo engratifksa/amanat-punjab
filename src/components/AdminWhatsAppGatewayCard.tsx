@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, WhatsAppGatewayConfig } from '@/types/amanat';
+import { callWhatsAppProxy } from '@/lib/adminAuth';
 import { cn } from '@/lib/utils';
 import { Badge, Button, Card, Input } from './ui/primitives';
 
@@ -69,14 +70,30 @@ export function AdminWhatsAppGatewayCard({
       setStatusError(null);
     }
     try {
-      const res = await fetch(`${cleanUrl}/status`, {
-        headers: { 'X-Amanat-WA-Key': apiKey.trim() },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error || `Gateway HTTP ${res.status}`);
+      const isLocal = cleanUrl.includes('localhost') || cleanUrl.includes('127.0.0.1');
+      let data: GatewayStatus;
+      if (isLocal) {
+        const res = await fetch(`${cleanUrl}/status`, {
+          headers: { 'X-Amanat-WA-Key': apiKey.trim() },
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || `Gateway HTTP ${res.status}`);
+        }
+        data = (await res.json()) as GatewayStatus;
+      } else {
+        data = await callWhatsAppProxy<GatewayStatus>(
+          {
+            action: 'status',
+            gatewayUrlOverride: editingConfig ? cleanUrl : undefined,
+            apiKeyOverride:
+              editingConfig && apiKey.trim() && !apiKey.trim().startsWith('••••')
+                ? apiKey.trim()
+                : undefined,
+          },
+          true
+        );
       }
-      const data = (await res.json()) as GatewayStatus;
       setStatus(data);
       setStatusError(null);
     } catch (err) {
@@ -140,28 +157,37 @@ export function AdminWhatsAppGatewayCard({
     setSendingTest(true);
     setStatusError(null);
     try {
-      const res = await fetch(`${cleanUrl}/send`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Amanat-WA-Key': apiKey.trim(),
-        },
-        body: JSON.stringify({
-          phone: target,
-          text: [
-            '🕌 *Amanat (امانت) — WhatsApp Gateway Live!*',
-            'Assalam-o-Alaikum! Your self-hosted $0/message Amanat WhatsApp Gateway API is connected and working.',
-            '',
-            '_السلام علیکم! امانت کا مفت واٹس ایپ گیٹ وے کامیابی سے منسلک ہو گیا ہے۔_',
-            '',
-            '🌐 www.amanatpunjab.org · support@amanatpunjab.org',
-          ].join('\n'),
-        }),
-      });
-      const json = (await res.json()) as { ok?: boolean; error?: string; results?: Array<{ delivered?: boolean; reason?: string }> };
-      if (!res.ok || !json.ok) {
-        const detail = json.results?.[0]?.reason || json.error || 'Could not send test message';
-        throw new Error(detail);
+      const msgText = [
+        '🕌 *Amanat (امانت) — WhatsApp Gateway Live!*',
+        'Assalam-o-Alaikum! Your self-hosted $0/message Amanat WhatsApp Gateway API is connected and working.',
+        '',
+        '_السلام علیکم! امانت کا مفت واٹس ایپ گیٹ وے کامیابی سے منسلک ہو گیا ہے۔_',
+        '',
+        '🌐 www.amanatpunjab.org · support@amanatpunjab.org',
+      ].join('\n');
+      const isLocal = cleanUrl.includes('localhost') || cleanUrl.includes('127.0.0.1');
+      let json: { ok?: boolean; error?: string; results?: Array<{ delivered?: boolean; reason?: string }> };
+      if (isLocal) {
+        const res = await fetch(`${cleanUrl}/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Amanat-WA-Key': apiKey.trim(),
+          },
+          body: JSON.stringify({ phone: target, text: msgText }),
+        });
+        json = (await res.json()) as typeof json;
+        if (!res.ok || !json.ok) {
+          throw new Error(json.results?.[0]?.reason || json.error || 'Could not send test message');
+        }
+      } else {
+        json = await callWhatsAppProxy<typeof json>(
+          { action: 'send', phone: target, text: msgText },
+          true
+        );
+        if (!json.ok) {
+          throw new Error(json.results?.[0]?.reason || json.error || 'Could not send test message');
+        }
       }
       onNotice(`Test bilingual WhatsApp message delivered to ${target}!`);
       await fetchStatus(true);
@@ -176,12 +202,19 @@ export function AdminWhatsAppGatewayCard({
     if (!window.confirm('Unlink current WhatsApp SIM and generate a fresh QR code?')) return;
     setChecking(true);
     try {
-      await fetch(`${cleanUrl}/logout`, {
-        method: 'POST',
-        headers: { 'X-Amanat-WA-Key': apiKey.trim() },
-      });
+      const isLocal = cleanUrl.includes('localhost') || cleanUrl.includes('127.0.0.1');
+      if (isLocal) {
+        await fetch(`${cleanUrl}/logout`, {
+          method: 'POST',
+          headers: { 'X-Amanat-WA-Key': apiKey.trim() },
+        });
+      } else {
+        await callWhatsAppProxy({ action: 'logout' }, true);
+      }
       onNotice('Unlinked WhatsApp device. Refreshing QR code...');
       setTimeout(() => void fetchStatus(false), 1800);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Could not unlink WhatsApp device.');
     } finally {
       setChecking(false);
     }
