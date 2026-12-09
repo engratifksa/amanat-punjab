@@ -59,6 +59,7 @@ export interface AdminOfficer {
   full_name: string;
   cnic_number: string;
   phone: string;
+  whatsapp_phone?: string | null;
   email: string;
   username: string;
   password_hash: string;
@@ -322,6 +323,7 @@ export interface WhatsAppGatewayConfig {
   gatewayUrl: string;
   apiKey: string;
   adminWhatsApp: string;
+  adminOtpWhatsApp?: string;
 }
 
 export interface AppSettings {

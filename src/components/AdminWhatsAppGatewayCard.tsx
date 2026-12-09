@@ -53,6 +53,9 @@ export function AdminWhatsAppGatewayCard({
   const [gatewayUrl, setGatewayUrl] = useState<string>(initial.gatewayUrl || 'http://localhost:3100');
   const [apiKey, setApiKey] = useState<string>(initial.apiKey || 'amanat-wa-local-dev-key');
   const [adminWhatsApp, setAdminWhatsApp] = useState<string>(initial.adminWhatsApp || '');
+  const [adminOtpWhatsApp, setAdminOtpWhatsApp] = useState<string>(
+    initial.adminOtpWhatsApp || initial.adminWhatsApp || ''
+  );
   const [testPhone, setTestPhone] = useState<string>(initial.adminWhatsApp || '');
   const [editingConfig, setEditingConfig] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
@@ -138,11 +141,12 @@ export function AdminWhatsAppGatewayCard({
           gatewayUrl: cleanUrl,
           apiKey: apiKey.trim(),
           adminWhatsApp: adminWhatsApp.trim(),
+          adminOtpWhatsApp: adminOtpWhatsApp.trim(),
         },
       };
       await onSaveSettings(next);
       setEditingConfig(false);
-      onNotice('Saved Amanat WhatsApp Gateway API settings cleanly!');
+      onNotice('Saved Amanat WhatsApp Gateway API & 2FA OTP number cleanly!');
     } finally {
       setSaving(false);
     }
@@ -153,6 +157,7 @@ export function AdminWhatsAppGatewayCard({
     setGatewayUrl(initial.gatewayUrl || 'http://localhost:3100');
     setApiKey(initial.apiKey || 'amanat-wa-local-dev-key');
     setAdminWhatsApp(initial.adminWhatsApp || '');
+    setAdminOtpWhatsApp(initial.adminOtpWhatsApp || initial.adminWhatsApp || '');
     setEditingConfig(false);
   };
 
@@ -305,7 +310,7 @@ export function AdminWhatsAppGatewayCard({
             </span>
           </label>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-700">
                 Gateway API URL
@@ -330,8 +335,26 @@ export function AdminWhatsAppGatewayCard({
               />
             </div>
             <div>
+              <label className="mb-1 block text-[11px] font-bold text-emerald-900">
+                Master Admin 2FA Login OTP WhatsApp
+              </label>
+              <Input
+                value={adminOtpWhatsApp}
+                onChange={(e) => {
+                  setAdminOtpWhatsApp(e.target.value);
+                  if (!adminWhatsApp) setAdminWhatsApp(e.target.value);
+                  if (!testPhone) setTestPhone(e.target.value);
+                }}
+                placeholder="+9665... or 03056299003"
+                className="font-mono text-xs bg-white border-emerald-300"
+              />
+              <p className="mt-0.5 text-[10px] text-emerald-800/80">
+                Receives parallel Admin 2FA OTPs &amp; Officer login alerts.
+              </p>
+            </div>
+            <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                Admin WhatsApp (Optional Test Number)
+                Admin Test WhatsApp (Optional)
               </label>
               <Input
                 value={adminWhatsApp}

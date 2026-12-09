@@ -31,6 +31,17 @@ interface AdminAuthModalProps {
   onClose: () => void;
   onAuthenticated: (session: AdminSessionInfo) => void;
   onAuthenticateOfficer: (username: string, password: string) => Promise<AdminOfficer>;
+  onAuthenticateOfficerGate1?: (
+    username: string,
+    password: string
+  ) => Promise<{
+    otpToken: string;
+    expiresAt: number;
+    channels: string[];
+    maskedTargets: string[];
+    officerName: string;
+  }>;
+  onAuthenticateOfficerGate2?: (otp: string, otpToken: string) => Promise<AdminOfficer>;
   onRequestPasswordRecovery: () => Promise<{ sentTo: string }>;
   onCompletePasswordRecovery: (code: string, newPassword: string) => Promise<void>;
 }
@@ -41,6 +52,8 @@ export function AdminAuthModal({
   onClose,
   onAuthenticated,
   onAuthenticateOfficer,
+  onAuthenticateOfficerGate1,
+  onAuthenticateOfficerGate2,
   onRequestPasswordRecovery,
   onCompletePasswordRecovery,
 }: AdminAuthModalProps) {
@@ -50,6 +63,8 @@ export function AdminAuthModal({
   const [otpInput, setOtpInput] = useState('');
   const [generatedOtp, setGeneratedOtp] = useState<string | null>(null);
   const [serverOtpToken, setServerOtpToken] = useState<string | null>(null);
+  const [masterMaskedTargets, setMasterMaskedTargets] = useState<string[]>([]);
+  const [resendCooldownUntil, setResendCooldownUntil] = useState<number>(0);
   const [otpMeta, setOtpMeta] = useState<OtpDispatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -63,9 +78,15 @@ export function AdminAuthModal({
   const [newMasterPw, setNewMasterPw] = useState('');
   const [confirmMasterPw, setConfirmMasterPw] = useState('');
 
-  // Board Officer login state
+  // Board Officer 2FA login state
   const [officerUsername, setOfficerUsername] = useState('');
   const [officerPassword, setOfficerPassword] = useState('');
+  const [officerGate, setOfficerGate] = useState<'credentials' | 'otp'>('credentials');
+  const [officerOtpInput, setOfficerOtpInput] = useState('');
+  const [officerOtpToken, setOfficerOtpToken] = useState<string | null>(null);
+  const [officerOtpExpiresAt, setOfficerOtpExpiresAt] = useState<number>(0);
+  const [officerMaskedTargets, setOfficerMaskedTargets] = useState<string[]>([]);
+  const [officerDisplayName, setOfficerDisplayName] = useState<string>('');
 
   if (!isOpen) return null;
 
@@ -82,6 +103,8 @@ export function AdminAuthModal({
     setOtpInput('');
     setGeneratedOtp(null);
     setServerOtpToken(null);
+    setMasterMaskedTargets([]);
+    setResendCooldownUntil(0);
     setOtpMeta(null);
     setError(null);
     setSuccessNotice(null);
@@ -91,24 +114,38 @@ export function AdminAuthModal({
     setConfirmMasterPw('');
     setOfficerUsername('');
     setOfficerPassword('');
+    setOfficerGate('credentials');
+    setOfficerOtpInput('');
+    setOfficerOtpToken(null);
+    setOfficerOtpExpiresAt(0);
+    setOfficerMaskedTargets([]);
+    setOfficerDisplayName('');
     onClose();
   };
 
   const dispatchOtp = async () => {
+    if (Date.now() < resendCooldownUntil) {
+      setError('Please wait 30 seconds before requesting another OTP.');
+      return false;
+    }
     if (isSupabaseConfigured) {
       try {
         const passwordHash = await hashAdminPassword(password);
         const res = await callAdminGateway<{
           ok: boolean;
-          sentVia: 'telegram' | 'local_setup_fallback';
+          sentVia: 'telegram' | 'local_setup_fallback' | string;
+          channels?: string[];
+          maskedTargets?: string[];
           expiresAt: number;
           otpToken: string;
           demoCode?: string;
         }>({ action: 'master-login-gate1', passwordHash });
         setServerOtpToken(res.otpToken);
+        setMasterMaskedTargets(res.maskedTargets ?? []);
+        setResendCooldownUntil(Date.now() + 30_000);
         setGeneratedOtp(res.demoCode ?? '__server__');
         setOtpMeta({
-          sentVia: res.sentVia,
+          sentVia: res.sentVia === 'local_setup_fallback' ? 'local_setup_fallback' : 'telegram',
           expiresAt: res.expiresAt,
           demoCode: res.demoCode,
         });
@@ -145,15 +182,19 @@ export function AdminAuthModal({
         try {
           const res = await callAdminGateway<{
             ok: boolean;
-            sentVia: 'telegram' | 'local_setup_fallback';
+            sentVia: 'telegram' | 'local_setup_fallback' | string;
+            channels?: string[];
+            maskedTargets?: string[];
             expiresAt: number;
             otpToken: string;
             demoCode?: string;
           }>({ action: 'master-login-gate1', passwordHash: enteredHash });
           setServerOtpToken(res.otpToken);
+          setMasterMaskedTargets(res.maskedTargets ?? []);
+          setResendCooldownUntil(Date.now() + 30_000);
           setGeneratedOtp(res.demoCode ?? '__server__');
           setOtpMeta({
-            sentVia: res.sentVia,
+            sentVia: res.sentVia === 'local_setup_fallback' ? 'local_setup_fallback' : 'telegram',
             expiresAt: res.expiresAt,
             demoCode: res.demoCode,
           });
@@ -299,6 +340,17 @@ export function AdminAuthModal({
     setSuccessNotice(null);
     setBusy(true);
     try {
+      if (isSupabaseConfigured && onAuthenticateOfficerGate1) {
+        const res = await onAuthenticateOfficerGate1(officerUsername, officerPassword);
+        setOfficerOtpToken(res.otpToken);
+        setOfficerOtpExpiresAt(res.expiresAt);
+        setOfficerMaskedTargets(res.maskedTargets ?? []);
+        setOfficerDisplayName(res.officerName || officerUsername);
+        setResendCooldownUntil(Date.now() + 30_000);
+        setOfficerGate('otp');
+        setOfficerOtpInput('');
+        return;
+      }
       const officer = await onAuthenticateOfficer(officerUsername, officerPassword);
       const session: AdminSessionInfo = {
         role: 'officer',
@@ -310,6 +362,56 @@ export function AdminAuthModal({
       onAuthenticated(session);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid Board Officer credentials.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOfficerOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!officerOtpToken || !onAuthenticateOfficerGate2) {
+      setError('OTP session expired. Please request a new OTP.');
+      return;
+    }
+    if (Date.now() > officerOtpExpiresAt) {
+      setError('OTP expired (5-minute limit). Tap Resend OTP.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const officer = await onAuthenticateOfficerGate2(officerOtpInput.trim(), officerOtpToken);
+      const session: AdminSessionInfo = {
+        role: 'officer',
+        actorName: officer.full_name,
+        officer,
+      };
+      resetAndClose();
+      onAuthenticated(session);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Incorrect 6-digit 2FA OTP code.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendOfficerOtp = async () => {
+    if (Date.now() < resendCooldownUntil) {
+      setError('Please wait 30 seconds before resending OTP.');
+      return;
+    }
+    if (!onAuthenticateOfficerGate1) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await onAuthenticateOfficerGate1(officerUsername, officerPassword);
+      setOfficerOtpToken(res.otpToken);
+      setOfficerOtpExpiresAt(res.expiresAt);
+      setOfficerMaskedTargets(res.maskedTargets ?? []);
+      setResendCooldownUntil(Date.now() + 30_000);
+      setSuccessNotice('Fresh 6-digit 2FA OTP dispatched to your WhatsApp & Email!');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend OTP.');
     } finally {
       setBusy(false);
     }
@@ -402,40 +504,111 @@ export function AdminAuthModal({
           )}
 
           {loginMode === 'officer' ? (
-            <form onSubmit={handleOfficerLogin} className="space-y-4">
-              <div className="space-y-3">
+            officerGate === 'credentials' ? (
+              <form onSubmit={handleOfficerLogin} className="space-y-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Board Officer Username
+                    </label>
+                    <Input
+                      required
+                      autoFocus
+                      value={officerUsername}
+                      onChange={(e) => setOfficerUsername(e.target.value)}
+                      placeholder="e.g. tariq.kasur"
+                      className="font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">Password</label>
+                    <Input
+                      required
+                      type="password"
+                      value={officerPassword}
+                      onChange={(e) => setOfficerPassword(e.target.value)}
+                      placeholder="Enter officer password"
+                    />
+                  </div>
+                </div>
+                <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy}>
+                  <UserCheck className="h-4 w-4" />
+                  <span>{busy ? 'Verifying & Sending 2FA OTP...' : 'Continue to 2FA OTP (WhatsApp + Email)'}</span>
+                </Button>
+                <p className="text-[11px] text-slate-500 text-center">
+                  After password check, a 6-digit OTP is sent in parallel to your WhatsApp &amp; Email.
+                </p>
+              </form>
+            ) : (
+              <form onSubmit={handleOfficerOtpSubmit} className="space-y-4">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 flex items-start gap-2.5">
+                  <Send className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-extrabold">
+                      6-Digit 2FA OTP Sent{officerDisplayName ? ` to ${officerDisplayName}` : ''}!
+                    </p>
+                    <p className="mt-0.5 text-emerald-800/90">
+                      Delivered in parallel via:{' '}
+                      <strong>
+                        {officerMaskedTargets.length > 0
+                          ? officerMaskedTargets.join(' · ')
+                          : 'WhatsApp & Email'}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Board Officer Username
+                  <label className="mb-1.5 block text-xs font-extrabold text-slate-700">
+                    Gate 2: Enter 6-Digit 2FA OTP
                   </label>
                   <Input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
                     required
                     autoFocus
-                    value={officerUsername}
-                    onChange={(e) => setOfficerUsername(e.target.value)}
-                    placeholder="e.g. tariq.kasur"
-                    className="font-mono"
+                    value={officerOtpInput}
+                    onChange={(e) => setOfficerOtpInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    className="text-center font-mono text-lg tracking-[0.35em] font-extrabold"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Password</label>
-                  <Input
-                    required
-                    type="password"
-                    value={officerPassword}
-                    onChange={(e) => setOfficerPassword(e.target.value)}
-                    placeholder="Enter officer password"
-                  />
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    disabled={busy}
+                    onClick={handleResendOfficerOtp}
+                    className="shrink-0"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    Resend
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="gold"
+                    size="md"
+                    disabled={busy || officerOtpInput.length !== 6}
+                    className="flex-1"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {busy ? 'Verifying...' : 'Unlock Board'}
+                  </Button>
                 </div>
-              </div>
-              <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy}>
-                <UserCheck className="h-4 w-4" />
-                <span>{busy ? 'Verifying...' : 'Sign In as Board Officer'}</span>
-              </Button>
-              <p className="text-[11px] text-slate-500 text-center">
-                Board Officer accounts are created &amp; managed exclusively by Master Admin.
-              </p>
-            </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfficerGate('credentials');
+                    setOfficerOtpInput('');
+                    setError(null);
+                  }}
+                  className="w-full text-center text-[11px] font-bold text-slate-500 hover:text-emerald-900"
+                >
+                  ← Back to Username &amp; Password
+                </button>
+              </form>
+            )
           ) : gate === 'recovery' ? (
             <div className="space-y-4">
               <button
@@ -585,9 +758,14 @@ export function AdminAuthModal({
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 flex items-start gap-2.5">
                   <Send className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-extrabold">6-Digit OTP Sent to Telegram!</p>
+                    <p className="font-extrabold">6-Digit 2FA OTP Dispatched!</p>
                     <p className="mt-0.5 text-emerald-800/90">
-                      Check your configured Amanat Admin Telegram Bot chat and enter the code below.
+                      Sent in parallel to:{' '}
+                      <strong>
+                        {masterMaskedTargets.length > 0
+                          ? masterMaskedTargets.join(' · ')
+                          : 'Amanat Admin Telegram Bot'}
+                      </strong>
                     </p>
                   </div>
                 </div>

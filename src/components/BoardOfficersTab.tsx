@@ -8,24 +8,33 @@ import {
   Download,
   History,
   MapPin,
+  MessageCircle,
   Send,
   Trash2,
 } from 'lucide-react';
-import type { AdminAuditLog, AdminOfficer, OfficerPermissionTier } from '@/types/amanat';
+import type {
+  AdminAuditLog,
+  AdminOfficer,
+  OfficerPermissionTier,
+  WhatsAppGatewayConfig,
+} from '@/types/amanat';
 import { PUNJAB_DISTRICTS } from '@/lib/seedData';
 import { formatCnicInput, formatPKR } from '@/lib/utils';
 import { exportAuditLogsCsv } from '@/lib/csvExport';
 import { Badge, Button, Card, Input, Select } from './ui/primitives';
 import { adminAlert, adminConfirm, adminPrompt } from './AdminActionDialog';
+import { SmartWhatsAppPhoneField } from './SmartWhatsAppPhoneField';
 import { TelegramGuideModal } from './TelegramGuideModal';
 
 interface BoardOfficersTabProps {
   officers: AdminOfficer[];
   auditLogs: AdminAuditLog[];
+  whatsappGateway?: WhatsAppGatewayConfig;
   onCreateOfficer: (payload: {
     full_name: string;
     cnic_number: string;
     phone: string;
+    whatsapp_phone?: string | null;
     email: string;
     username: string;
     password: string;
@@ -39,7 +48,7 @@ interface BoardOfficersTabProps {
     patch: Partial<
       Pick<
         AdminOfficer,
-        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id'
+        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id' | 'whatsapp_phone'
       >
     >,
     auditDetails: string
@@ -53,6 +62,7 @@ interface BoardOfficersTabProps {
 export function BoardOfficersTab({
   officers,
   auditLogs,
+  whatsappGateway,
   onCreateOfficer,
   onUpdateOfficer,
   onResetOfficerPassword,
@@ -64,6 +74,7 @@ export function BoardOfficersTab({
   const [fullName, setFullName] = useState('');
   const [cnic, setCnic] = useState('');
   const [phone, setPhone] = useState('');
+  const [whatsappPhone, setWhatsappPhone] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -90,6 +101,7 @@ export function BoardOfficersTab({
         full_name: fullName,
         cnic_number: cnic,
         phone,
+        whatsapp_phone: whatsappPhone.trim() || phone.trim() || null,
         email,
         username,
         password,
@@ -101,6 +113,7 @@ export function BoardOfficersTab({
       setFullName('');
       setCnic('');
       setPhone('');
+      setWhatsappPhone('');
       setEmail('');
       setUsername('');
       setPassword('');
@@ -152,17 +165,21 @@ export function BoardOfficersTab({
                 className="font-mono"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Contact Phone *</label>
-              <Input
+            <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+              <SmartWhatsAppPhoneField
+                label="Officer Mobile & WhatsApp Number (2FA Login OTP)"
+                phone={phone}
+                onPhoneChange={setPhone}
+                whatsappPhone={whatsappPhone}
+                onWhatsAppPhoneChange={setWhatsappPhone}
+                gatewayConfig={whatsappGateway}
+                allowInternational
                 required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="0300-1234567"
+                compact
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">Official Email *</label>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Official Email * (Parallel 2FA OTP)</label>
               <Input
                 required
                 type="email"
@@ -370,6 +387,34 @@ export function BoardOfficersTab({
                     >
                       Switch to{' '}
                       {off.permission_tier === 'full_approve' ? 'Tier 1 (Partial)' : 'Tier 2 (Full)'}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        const nextWa = await adminPrompt(
+                          `Enter WhatsApp Number for @${off.username} (used for 2FA login OTP, e.g. +923056299003):`,
+                          off.whatsapp_phone ?? off.phone ?? '',
+                          { title: 'Board Officer 2FA WhatsApp', confirmLabel: 'Save WhatsApp' }
+                        );
+                        if (nextWa === null) return;
+                        const cleanWa = nextWa.trim() || null;
+                        await onUpdateOfficer(
+                          off.id,
+                          { whatsapp_phone: cleanWa },
+                          `Updated @${off.username} 2FA WhatsApp to ${cleanWa || 'none'}`
+                        );
+                        onNotice(
+                          cleanWa
+                            ? `Saved 2FA WhatsApp ${cleanWa} for @${off.username}.`
+                            : `Cleared 2FA WhatsApp for @${off.username}.`
+                        );
+                      }}
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                      {off.whatsapp_phone ? 'Edit WhatsApp' : 'Add WhatsApp'}
                     </Button>
 
                     <Button

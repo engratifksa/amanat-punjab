@@ -129,6 +129,105 @@ function normalizeCnicDigits(raw?: string | null): string {
   return String(raw ?? '').replace(/\D/g, '').slice(0, 13);
 }
 
+function maskPhone(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  const digits = s.replace(/\D/g, '');
+  if (digits.length < 7) return s;
+  const prefix = s.startsWith('+') ? `+${digits.slice(0, 3)}` : digits.slice(0, 4);
+  return `${prefix}•••••${digits.slice(-4)}`;
+}
+
+function maskEmail(raw?: string | null): string {
+  const s = String(raw || '').trim().toLowerCase();
+  const [user, domain] = s.split('@');
+  if (!user || !domain) return s;
+  const head = user.slice(0, Math.min(2, user.length));
+  return `${head}•••@${domain}`;
+}
+
+async function sendTelegramOtpMsg(botToken: string, chatId: string, text: string): Promise<boolean> {
+  if (!botToken.trim() || !chatId.trim()) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken.trim()}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(7000),
+      body: JSON.stringify({
+        chat_id: chatId.trim(),
+        text,
+        parse_mode: 'Markdown',
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function sendWhatsAppOtpMsg(
+  waUrl: string,
+  waKey: string,
+  phone: string,
+  text: string
+): Promise<boolean> {
+  const cleanUrl = waUrl.trim().replace(/\/+$/, '');
+  const cleanPhone = phone.trim();
+  if (
+    !cleanUrl ||
+    cleanUrl.includes('localhost') ||
+    cleanUrl.includes('127.0.0.1') ||
+    cleanPhone.replace(/\D/g, '').length < 10
+  ) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${cleanUrl}/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Amanat-WA-Key': waKey.trim(),
+      },
+      signal: AbortSignal.timeout(9000),
+      body: JSON.stringify({ phone: cleanPhone, text }),
+    });
+    if (!res.ok) return false;
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; deliveredCount?: number };
+    return Boolean(json.ok && (json.deliveredCount === undefined || json.deliveredCount > 0));
+  } catch {
+    return false;
+  }
+}
+
+async function sendEmailOtpMsg(
+  edgeUrl: string,
+  senderEmail: string,
+  toEmail: string,
+  subject: string,
+  html: string
+): Promise<boolean> {
+  if (!toEmail.includes('@')) return false;
+  try {
+    const res = await fetch(edgeUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        senderEmail,
+        recipientEmails: [toEmail],
+        emailSubject: subject,
+        emailHtml: html,
+        recipientTelegramIds: [],
+        telegramText: '',
+      }),
+    });
+    if (!res.ok) return false;
+    const json = (await res.json().catch(() => ({}))) as { results?: { email?: string } };
+    return json.results?.email === 'delivered' || res.ok;
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -140,7 +239,7 @@ Deno.serve(async (req: Request) => {
     const sb = getAdminClient();
 
     // =========================================================================
-    // 1. MASTER ADMIN LOGIN GATE 1 (Verify password server-side + dispatch OTP)
+    // 1. MASTER ADMIN LOGIN GATE 1 (Parallel Telegram + WhatsApp + Email Fail-Safe)
     // =========================================================================
     if (action === 'master-login-gate1') {
       const passwordHash = String(body.passwordHash || '').trim();
@@ -150,7 +249,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: settingsRow } = await sb
         .from('app_settings')
-        .select('admin_password_hash, telegram_config')
+        .select('admin_password_hash, telegram_config, whatsapp_gateway, email_gateway, social_links')
         .eq('id', 'global')
         .maybeSingle();
 
@@ -172,48 +271,92 @@ Deno.serve(async (req: Request) => {
         chatId?: string;
         requireRealTelegramOtp?: boolean;
       };
+      const wa = (settingsRow?.whatsapp_gateway ?? {}) as {
+        enabled?: boolean;
+        gatewayUrl?: string;
+        apiKey?: string;
+        adminWhatsApp?: string;
+        adminOtpWhatsApp?: string;
+      };
+      const emailGw = (settingsRow?.email_gateway ?? {}) as {
+        senderEmail?: string;
+        edgeFunctionUrl?: string;
+      };
+      const social = (settingsRow?.social_links ?? {}) as { email?: string };
+
       const botToken = String(tg.botToken || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
       const chatId = String(tg.chatId || '').trim();
-      const requireReal = Boolean(tg.requireRealTelegramOtp);
+      const requireRealTg = Boolean(tg.requireRealTelegramOtp && botToken && chatId);
 
-      if (requireReal && botToken && chatId) {
-        try {
-          const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: `🔐 *Amanat Admin 2FA OTP*\n\nYour 6-digit verification code is: \`${otp}\`\nValid for 5 minutes. Never share this code.`,
-              parse_mode: 'Markdown',
-            }),
-          });
-          if (res.ok) {
-            return jsonResponse({
-              ok: true,
-              sentVia: 'telegram',
-              expiresAt,
-              otpToken,
-            });
-          }
-          const errJson = (await res.json().catch(() => ({}))) as { description?: string };
-          return jsonResponse(
-            {
-              ok: false,
-              error: errJson.description || `Telegram API responded with ${res.status}`,
-            },
-            502
-          );
-        } catch (err) {
-          return jsonResponse(
-            { ok: false, error: `Network error contacting Telegram: ${String(err)}` },
-            502
-          );
+      const waUrl = String(wa.gatewayUrl || Deno.env.get('WHATSAPP_GATEWAY_URL') || '').trim();
+      const waKey = String(wa.apiKey || Deno.env.get('WHATSAPP_GATEWAY_KEY') || '').trim();
+      const adminWaPhone = String(wa.adminOtpWhatsApp || wa.adminWhatsApp || '').trim();
+      const wantWaOtp = Boolean(wa.enabled && waUrl && adminWaPhone.replace(/\D/g, '').length >= 10);
+
+      const otpMsg = [
+        '🔐 *Amanat Master Admin 2FA OTP*',
+        '',
+        `Your 6-digit verification code is: \`${otp}\``,
+        'Valid for 5 minutes. Never share this code with anyone.',
+        '',
+        `_آپ کا امانت ایڈمن 2FA کوڈ: ${otp} (5 منٹ تک کارآمد)_`,
+      ].join('\n');
+
+      const channels: string[] = [];
+      const maskedTargets: string[] = [];
+
+      if (requireRealTg || wantWaOtp) {
+        const [tgOk, waOk] = await Promise.all([
+          requireRealTg ? sendTelegramOtpMsg(botToken, chatId, otpMsg) : Promise.resolve(false),
+          wantWaOtp ? sendWhatsAppOtpMsg(waUrl, waKey, adminWaPhone, otpMsg.replace(/`/g, '*')) : Promise.resolve(false),
+        ]);
+
+        if (tgOk) {
+          channels.push('telegram');
+          maskedTargets.push('Telegram');
         }
+        if (waOk) {
+          channels.push('whatsapp');
+          maskedTargets.push(`WhatsApp (${maskPhone(adminWaPhone)})`);
+        }
+
+        // Zero-Lockout Fail-Safe: if BOTH Telegram & WhatsApp fail, automatically send OTP via Admin Email!
+        if (channels.length === 0) {
+          const fallbackEmail = (emailGw.senderEmail || social.email || 'support@amanatpunjab.org').trim();
+          const edgeUrl = emailGw.edgeFunctionUrl?.trim() || `${SUPABASE_URL}/functions/v1/dispatch-notifications`;
+          const emailOk = await sendEmailOtpMsg(
+            edgeUrl,
+            fallbackEmail,
+            fallbackEmail,
+            `Amanat Master Admin 2FA OTP: ${otp}`,
+            `<div style="font-family:Arial,sans-serif;padding:24px;max-width:520px;margin:auto;border:1px solid #d1fae5;border-radius:16px;"><h2 style="color:#064e3b;margin-top:0;">Amanat Master Admin 2FA OTP (Fail-Safe)</h2><p>Telegram/WhatsApp delivery was unavailable, so your 6-digit login code was sent here:</p><div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#064e3b;padding:12px 16px;background:#ecfdf5;border-radius:12px;text-align:center;">${otp}</div><p style="font-size:12px;color:#64748b;margin-top:16px;">Valid for 5 minutes. Never share this code.</p></div>`
+          );
+          if (emailOk) {
+            channels.push('email');
+            maskedTargets.push(`Email (${maskEmail(fallbackEmail)})`);
+          } else {
+            return jsonResponse(
+              { ok: false, error: 'Could not deliver OTP via Telegram, WhatsApp, or Email.' },
+              502
+            );
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          sentVia: channels.includes('telegram') ? 'telegram' : channels[0],
+          channels,
+          maskedTargets,
+          expiresAt,
+          otpToken,
+        });
       }
 
       return jsonResponse({
         ok: true,
         sentVia: 'local_setup_fallback',
+        channels: ['setup_fallback'],
+        maskedTargets: ['On-screen setup mode'],
         expiresAt,
         otpToken,
         demoCode: otp,
@@ -257,7 +400,222 @@ Deno.serve(async (req: Request) => {
     }
 
     // =========================================================================
-    // 3. BOARD OFFICER LOGIN (Server-side password verification + signed Token)
+    // 3. BOARD OFFICER 2FA LOGIN GATE 1 (Verify Password -> Always Parallel WhatsApp + Email + Telegram OTP)
+    // =========================================================================
+    if (action === 'officer-login-gate1') {
+      const username = String(body.username || '').trim().toLowerCase();
+      const passwordHash = String(body.passwordHash || '').trim();
+      if (!username || !passwordHash) {
+        return jsonResponse({ ok: false, error: 'Username and password required.' }, 400);
+      }
+
+      const { data: officer } = await sb
+        .from('admin_officers')
+        .select('*')
+        .ilike('username', username)
+        .maybeSingle();
+
+      if (!officer || !officer.is_active) {
+        return jsonResponse(
+          { ok: false, error: 'Invalid or deactivated Board Officer credentials.' },
+          401
+        );
+      }
+      if (officer.password_hash !== passwordHash) {
+        return jsonResponse({ ok: false, error: 'Invalid Board Officer password.' }, 401);
+      }
+
+      const { data: settingsRow } = await sb
+        .from('app_settings')
+        .select('telegram_config, whatsapp_gateway, email_gateway, social_links')
+        .eq('id', 'global')
+        .maybeSingle();
+
+      const tg = (settingsRow?.telegram_config ?? {}) as { botToken?: string };
+      const wa = (settingsRow?.whatsapp_gateway ?? {}) as {
+        enabled?: boolean;
+        gatewayUrl?: string;
+        apiKey?: string;
+      };
+      const emailGw = (settingsRow?.email_gateway ?? {}) as {
+        senderEmail?: string;
+        edgeFunctionUrl?: string;
+      };
+      const social = (settingsRow?.social_links ?? {}) as { email?: string };
+
+      const otp = generateSecureOtp();
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      const otpHash = await sha256Hex(`off_otp::${officer.id}::${otp}::${expiresAt}`);
+      const otpToken = await createSignedToken({
+        otpHash,
+        officerId: String(officer.id),
+        exp: expiresAt,
+      });
+
+      const waUrl = String(wa.gatewayUrl || Deno.env.get('WHATSAPP_GATEWAY_URL') || '').trim();
+      const waKey = String(wa.apiKey || Deno.env.get('WHATSAPP_GATEWAY_KEY') || '').trim();
+      const officerWa = String(officer.whatsapp_phone || officer.phone || '').trim();
+      const officerEmail = String(officer.email || '').trim().toLowerCase();
+      const officerTg = String(officer.telegram_chat_id || '').trim();
+      const botToken = String(tg.botToken || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
+      const senderEmail = (emailGw.senderEmail || social.email || 'support@amanatpunjab.org').trim();
+      const edgeUrl = emailGw.edgeFunctionUrl?.trim() || `${SUPABASE_URL}/functions/v1/dispatch-notifications`;
+
+      const otpText = [
+        '🔐 *Amanat Board Officer 2FA OTP*',
+        `Assalam-o-Alaikum ${officer.full_name},`,
+        '',
+        `Your 6-digit Board login code is: *${otp}*`,
+        'Valid for 5 minutes. Never share this code.',
+        '',
+        `_آپ کا امانت بورڈ آفیسر لاگ ان کوڈ: ${otp} (5 منٹ تک کارآمد)_`,
+      ].join('\n');
+
+      const otpHtml = `<div style="font-family:Arial,sans-serif;padding:24px;max-width:520px;margin:auto;border:1px solid #d1fae5;border-radius:16px;"><h2 style="color:#064e3b;margin-top:0;">Amanat Board Officer 2FA Login</h2><p>Assalam-o-Alaikum <strong>${officer.full_name}</strong> (@${officer.username}),</p><p>Your 6-digit verification code to sign in to the Amanat Verification Board is:</p><div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#064e3b;padding:12px 16px;background:#ecfdf5;border-radius:12px;text-align:center;">${otp}</div><p style="font-size:12px;color:#64748b;margin-top:16px;">Valid for 5 minutes. Never share this code with anyone.</p></div>`;
+
+      // ALWAYS PARALLEL: WhatsApp + Email (+ Telegram if officer has Telegram Chat ID)
+      const [waOk, emailOk, tgOk] = await Promise.all([
+        wa.enabled && waUrl && officerWa.replace(/\D/g, '').length >= 10
+          ? sendWhatsAppOtpMsg(waUrl, waKey, officerWa, otpText)
+          : Promise.resolve(false),
+        officerEmail.includes('@')
+          ? sendEmailOtpMsg(edgeUrl, senderEmail, officerEmail, `Amanat Board Officer 2FA OTP: ${otp}`, otpHtml)
+          : Promise.resolve(false),
+        botToken && officerTg
+          ? sendTelegramOtpMsg(botToken, officerTg, otpText)
+          : Promise.resolve(false),
+      ]);
+
+      const channels: string[] = [];
+      const maskedTargets: string[] = [];
+      if (waOk) {
+        channels.push('whatsapp');
+        maskedTargets.push(`WhatsApp (${maskPhone(officerWa)})`);
+      }
+      if (emailOk) {
+        channels.push('email');
+        maskedTargets.push(`Email (${maskEmail(officerEmail)})`);
+      }
+      if (tgOk) {
+        channels.push('telegram');
+        maskedTargets.push('Telegram');
+      }
+
+      if (channels.length === 0) {
+        return jsonResponse(
+          {
+            ok: false,
+            error:
+              'Could not deliver 2FA OTP to your WhatsApp or Email. Please contact Master Admin to verify your contact details.',
+          },
+          502
+        );
+      }
+
+      return jsonResponse({
+        ok: true,
+        otpToken,
+        expiresAt,
+        channels,
+        maskedTargets,
+        officerName: String(officer.full_name || officer.username),
+      });
+    }
+
+    // =========================================================================
+    // 3b. BOARD OFFICER 2FA LOGIN GATE 2 (Verify OTP -> Issue Token + Alert Master Admin!)
+    // =========================================================================
+    if (action === 'officer-login-gate2') {
+      const otp = String(body.otp || '').trim();
+      const otpToken = String(body.otpToken || '').trim();
+      const parsed = await verifySignedToken<{ otpHash: string; officerId: string; exp: number }>(
+        otpToken
+      );
+      if (!parsed || !parsed.officerId) {
+        return jsonResponse({ ok: false, error: 'OTP expired or invalid. Please resend OTP.' }, 401);
+      }
+      const computed = await sha256Hex(`off_otp::${parsed.officerId}::${otp}::${parsed.exp}`);
+      if (computed !== parsed.otpHash) {
+        return jsonResponse({ ok: false, error: 'Incorrect 6-digit 2FA OTP code.' }, 401);
+      }
+
+      const { data: officer } = await sb
+        .from('admin_officers')
+        .select('*')
+        .eq('id', parsed.officerId)
+        .maybeSingle();
+
+      if (!officer || !officer.is_active) {
+        return jsonResponse(
+          { ok: false, error: 'This Board Officer account is inactive or revoked.' },
+          401
+        );
+      }
+
+      const safeOfficer = { ...officer, password_hash: '' };
+      const exp = Date.now() + SESSION_TTL_MS;
+      const adminToken = await createSignedToken({
+        role: 'officer',
+        actorName: String(officer.full_name || officer.username),
+        officerId: String(officer.id),
+        permissionTier: String(officer.permission_tier || 'partial'),
+        exp,
+      });
+
+      // Log 2FA login in immutable audit log
+      await sb.from('admin_audit_logs').insert({
+        id: `aud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        actor_name: String(officer.full_name || officer.username),
+        actor_role: officer.permission_tier === 'full_approve' ? 'officer_full' : 'officer_partial',
+        action: 'OFFICER_2FA_LOGIN',
+        target_code: `@${officer.username}`,
+        details: `Completed 2FA login (Scope: ${officer.district_scope || 'all'})`,
+        created_at: new Date().toISOString(),
+      });
+
+      // Live Security Alert to Master Admin (Telegram + WhatsApp in parallel, non-blocking)
+      try {
+        const { data: settingsRow } = await sb
+          .from('app_settings')
+          .select('telegram_config, whatsapp_gateway')
+          .eq('id', 'global')
+          .maybeSingle();
+        const tg = (settingsRow?.telegram_config ?? {}) as { botToken?: string; chatId?: string };
+        const wa = (settingsRow?.whatsapp_gateway ?? {}) as {
+          enabled?: boolean;
+          gatewayUrl?: string;
+          apiKey?: string;
+          adminWhatsApp?: string;
+          adminOtpWhatsApp?: string;
+        };
+        const botToken = String(tg.botToken || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
+        const chatId = String(tg.chatId || '').trim();
+        const waUrl = String(wa.gatewayUrl || Deno.env.get('WHATSAPP_GATEWAY_URL') || '').trim();
+        const waKey = String(wa.apiKey || Deno.env.get('WHATSAPP_GATEWAY_KEY') || '').trim();
+        const adminWa = String(wa.adminOtpWhatsApp || wa.adminWhatsApp || '').trim();
+
+        const alertText = [
+          '🛡️ *Amanat Security Alert — Board Officer Login*',
+          `Officer: *${officer.full_name}* (@${officer.username})`,
+          `Tier: ${officer.permission_tier === 'full_approve' ? 'Full Approver' : 'Partial Approver'} · Scope: ${officer.district_scope || 'All Punjab'}`,
+          `Time (UTC): ${new Date().toISOString().replace('T', ' ').slice(0, 19)}`,
+        ].join('\n');
+
+        await Promise.allSettled([
+          botToken && chatId ? sendTelegramOtpMsg(botToken, chatId, alertText) : Promise.resolve(false),
+          wa.enabled && waUrl && adminWa.replace(/\D/g, '').length >= 10
+            ? sendWhatsAppOtpMsg(waUrl, waKey, adminWa, alertText)
+            : Promise.resolve(false),
+        ]);
+      } catch {
+        // Non-blocking alert
+      }
+
+      return jsonResponse({ ok: true, adminToken, expiresAt: exp, officer: safeOfficer });
+    }
+
+    // =========================================================================
+    // 3c. BOARD OFFICER LOGIN (Legacy single-step fallback kept for compatibility)
     // =========================================================================
     if (action === 'officer-login') {
       const username = String(body.username || '').trim().toLowerCase();

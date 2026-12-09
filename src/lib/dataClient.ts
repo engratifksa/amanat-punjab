@@ -3593,6 +3593,57 @@ export const dataClient = {
     });
   },
 
+  async authenticateOfficerGate1(
+    username: string,
+    password: string
+  ): Promise<{
+    otpToken: string;
+    expiresAt: number;
+    channels: string[];
+    maskedTargets: string[];
+    officerName: string;
+  }> {
+    const cleanUser = username.trim().toLowerCase();
+    const passHash = await hashAdminPassword(password);
+    if (!supabase) {
+      throw new Error('Board Officer 2FA login requires live Supabase connection.');
+    }
+    return await callAdminGateway<{
+      ok: boolean;
+      otpToken: string;
+      expiresAt: number;
+      channels: string[];
+      maskedTargets: string[];
+      officerName: string;
+    }>({
+      action: 'officer-login-gate1',
+      username: cleanUser,
+      passwordHash: passHash,
+    });
+  },
+
+  async authenticateOfficerGate2(otp: string, otpToken: string): Promise<AdminOfficer> {
+    if (!supabase) {
+      throw new Error('Board Officer 2FA login requires live Supabase connection.');
+    }
+    const res = await callAdminGateway<{
+      ok: boolean;
+      adminToken: string;
+      expiresAt: number;
+      officer: AdminOfficer;
+    }>({
+      action: 'officer-login-gate2',
+      otp: otp.trim(),
+      otpToken,
+    });
+    setAdminSession(
+      { role: 'officer', actorName: res.officer.full_name, officer: res.officer },
+      res.adminToken,
+      res.expiresAt
+    );
+    return res.officer;
+  },
+
   async authenticateOfficer(username: string, password: string): Promise<AdminOfficer> {
     const cleanUser = username.trim().toLowerCase();
     const passHash = await hashAdminPassword(password);
@@ -3621,6 +3672,7 @@ export const dataClient = {
     full_name: string;
     cnic_number: string;
     phone: string;
+    whatsapp_phone?: string | null;
     email: string;
     username: string;
     password: string;
@@ -3643,6 +3695,7 @@ export const dataClient = {
       full_name: input.full_name.trim(),
       cnic_number: input.cnic_number.trim(),
       phone: input.phone.trim(),
+      whatsapp_phone: (input.whatsapp_phone || input.phone).trim() || null,
       email: input.email.trim().toLowerCase(),
       username: cleanUsername,
       password_hash,
@@ -3695,7 +3748,7 @@ export const dataClient = {
     patch: Partial<
       Pick<
         AdminOfficer,
-        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id'
+        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id' | 'whatsapp_phone'
       >
     >,
     auditDetails: string

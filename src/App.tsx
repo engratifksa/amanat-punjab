@@ -778,6 +778,12 @@ export default function App() {
         onAuthenticateOfficer={(username, password) =>
           dataClient.authenticateOfficer(username, password)
         }
+        onAuthenticateOfficerGate1={(username, password) =>
+          dataClient.authenticateOfficerGate1(username, password)
+        }
+        onAuthenticateOfficerGate2={(otp, otpToken) =>
+          dataClient.authenticateOfficerGate2(otp, otpToken)
+        }
         onRequestPasswordRecovery={() => dataClient.requestAdminPasswordRecovery()}
         onCompletePasswordRecovery={async (code, newPassword) => {
           await dataClient.completeAdminPasswordRecovery(code, newPassword);

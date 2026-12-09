@@ -153,6 +153,7 @@ interface AdminWorkspaceProps {
     full_name: string;
     cnic_number: string;
     phone: string;
+    whatsapp_phone?: string | null;
     email: string;
     username: string;
     password: string;
@@ -166,7 +167,7 @@ interface AdminWorkspaceProps {
     patch: Partial<
       Pick<
         AdminOfficer,
-        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id'
+        'is_active' | 'permission_tier' | 'district_scope' | 'max_approval_pkr' | 'telegram_chat_id' | 'whatsapp_phone'
       >
     >,
     auditDetails: string
@@ -2362,6 +2363,7 @@ export function AdminWorkspace({
         <BoardOfficersTab
           officers={officers}
           auditLogs={auditLogs}
+          whatsappGateway={settings.whatsapp_gateway}
           onCreateOfficer={onCreateOfficer}
           onUpdateOfficer={onUpdateOfficer}
           onResetOfficerPassword={onResetOfficerPassword}
